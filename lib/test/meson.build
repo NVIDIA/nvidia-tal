@@ -25,6 +25,29 @@ phosphor_logging_dep = dependency('phosphor-logging')
 # We compile tal.cpp directly alongside stubs instead of linking libtal,
 # so only stub implementations are linked (no real shmem/smbus calls).
 stub_sources = ['tal_shmem_stub.cpp', 'tal_smbus_stub.cpp']
+tal_test_deps = [gtest_dep, gmock_dep, shmem, phosphor_logging_dep]
+if nst_enabled
+    # tal.cpp constructs the NST module when it is built in.
+    stub_sources += [
+        '../nst/nst_catalogue.cpp',
+        '../nst/nst_detail.cpp',
+        '../nst/nst_identity.cpp',
+        '../nst/nst_knobs.cpp',
+        '../nst/nst_settings.cpp',
+        '../nst/nst_module.cpp',
+        '../nst/nst_device_objects.cpp',
+    ]
+    stub_sources += nv_tal_gen
+    tal_test_deps += [
+        nst_dep,
+        pdi_dep,
+        nlohmann_json_dep,
+        openssl_dep,
+        sdbusplus_dep,
+        sdeventplus_dep,
+        dependency('threads'),
+    ]
+endif
 
 tests = ['tal_utest']
 foreach t : tests
@@ -37,7 +60,7 @@ foreach t : tests
             '../tal.cpp',
             implicit_include_directories: false,
             include_directories: [nv_tal_includes],
-            dependencies: [gtest_dep, gmock_dep, shmem, phosphor_logging_dep],
+            dependencies: tal_test_deps,
         ),
         workdir: meson.project_source_root(),
     )

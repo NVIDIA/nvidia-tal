@@ -16,6 +16,7 @@
  */
 
 #pragma once
+#include "tal.hpp"
 #include "utills.hpp"
 
 #include <shm_common.h>
@@ -25,6 +26,7 @@
 #include <cstdint>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -35,6 +37,7 @@ enum class TalModule
 {
     Smbus,
     SharedMem,
+    Nst,
 };
 
 class TelemetryHandler
@@ -96,6 +99,28 @@ class TelemetryHandler
     {
         return {};
     };
+
+    /** Withdrawal of a streamed value (its sensor object is gone). A value
+     *  registers itself at its first sight in updateAggregateTelemetry;
+     *  modules that do not stream keep the default: nothing to do.
+     *  The four registration calls below are noexcept: they run on the
+     *  producer's loop, and nothing a module does may propagate into it
+     *  (a module contains and counts its own failures). */
+    virtual void unregisterTelemetry(const std::string& /*devicePath*/,
+                                     const std::string& /*interface*/,
+                                     const std::string& /*propName*/) noexcept
+    {}
+    /** The producer's device detail (tal.hpp tal::nst::DeviceInfo). Modules
+     * that do not stream keep the default: nothing stored. */
+    virtual void describeDevice(std::string_view /*identity*/,
+                                const tal::nst::DeviceInfo& /*info*/) noexcept
+    {}
+    /** Module counters as flat `<module>.<name>` entries (snapshot, any
+     *  thread). Modules without counters keep the default: empty. */
+    virtual std::map<std::string, uint64_t> statistics() const
+    {
+        return {};
+    }
 
     virtual ~TelemetryHandler() = default;
 };

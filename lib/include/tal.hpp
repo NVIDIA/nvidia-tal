@@ -46,13 +46,18 @@ Get all MRDs:
 
 #pragma once
 
+#include "nst/types.hpp"
 #include "utills.hpp"
 
 #include <shm_common.h>
 
 #include <cstdint>
+#include <functional>
 #include <iostream>
+#include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 // This value limits how many Tal init fail messages can be logged in a row.
@@ -114,6 +119,43 @@ class TelemetryAggregator
     static void
         updateAggregateTelemetry(std::vector<TelemetryData>& telemetryData);
 
+    /** @brief Withdraw a streamed value's registration (its sensor object is
+     *  gone). A value registers itself at its first sight in
+     *  updateAggregateTelemetry (contract v3); this is the only
+     *  registration call a producer makes. Never throws. */
+    static void unregisterTelemetry(const std::string& devicePath,
+                                    const std::string& interface,
+                                    const std::string& propName) noexcept;
+
+    /**
+     * @brief Hand the module the device detail the producer holds (GPU and
+     * switch from nsmd, CPU from pldmd). Every producer calls it for every
+     * device it streams, as soon as it holds a fact, ideally before the
+     * device's first value so the first manifest is final. How a producer
+     * obtains the facts is its own business; the module makes no D-Bus
+     * read for any device.
+     *
+     * An overlay, not a replace: empty fields keep the current values, so
+     * facts may arrive one at a time; calls before the device's first value
+     * accumulate and are applied at the first bind; after the bind each
+     * real change re-adds the device's sensors and sends one manifest
+     * (debounced 1 s); an unchanged repeat is a no-op; a field cannot be
+     * cleared back to empty; the detail survives a device rebuild. A device
+     * never described streams with the fallback detail (schema name as
+     * model, identity text as id), which no Redfish property matches.
+     *
+     * Never blocks and never throws: the strings are copied under the
+     * module's lock and one job is posted to its worker thread. An empty
+     * `identity` is ignored (counted).
+     *
+     * @param identity - the device identity the producer feeds on its
+     * records (opaque, stable, per-device text; on VR the device position
+     * text, e.g. GPU_0).
+     * @param info - the detail; empty fields keep the current values.
+     */
+    static void describeDevice(std::string_view identity,
+                               const tal::nst::DeviceInfo& info) noexcept;
+
     // Method to get all MRDs
     /**
      * @brief This API returns all metric report definitions for a shared mem
@@ -134,5 +176,17 @@ class TelemetryAggregator
      * @return values - metric report collection values.
      */
     static std::vector<std::string> getMrdNamespaces();
+
+    /**
+     * @brief Counters of one module as a flat name -> value snapshot.
+     *
+     * @param[in] module - module name: "nst", "shmem" or "smbus" (the
+     * TalModule enum spelled lower case).
+     * @return the module's map (e.g. "nst.updates"; the full list is in
+     * lib/nst/STATISTICS.md); empty for an unknown or not built-in module,
+     * a module without counters, or before namespaceInit. Never throws.
+     */
+    static std::map<std::string, uint64_t>
+        statistics(const std::string& module) noexcept;
 };
 } // namespace tal

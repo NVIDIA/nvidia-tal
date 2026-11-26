@@ -21,9 +21,14 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace tal
 {
+namespace nst
+{
+struct Definition; // nst/types.hpp: a generated constant
+}
 
 struct TelemetryData
 {
@@ -36,5 +41,27 @@ struct TelemetryData
     std::string associatedEntityPath; // Optional for other metrics. Required
                                       // for platform environment metrics.
     uint64_t timestamp;               // Timestamp of the telemetry update.
+    // --- NST producer contract v3: the two static facts of a value
+    // ride on the record; appended after timestamp so positional initializers
+    // of the eight fields above compile unchanged. Neither allocates.
+    // The generated catalog constant this value is (tal::nst::<schema>::
+    // <sensor>), or null: not a NST value (the module takes its legacy path).
+    const tal::nst::Definition* definition = nullptr;
+    // The identity of the device the value belongs to: an opaque, stable,
+    // per-device text the producer owns (on VR: the device position text,
+    // GPU_0 or CPU_1; see lib/nst/README.md "Device identity"). The
+    // module never parses it; it hashes it into the DeviceURN, compares it
+    // by content and keys describeDevice/registerKnob on it. Empty: the
+    // device is not discovered yet and the value is dropped.
+    // LIFETIME RULE (contract v3): this is a view into a buffer the
+    // producer owns. The buffer must outlive the batch flush that carries the
+    // record: a producer flushes (updateAggregateTelemetry) before it destroys
+    // or reassigns the buffer the view points into. The module copies the
+    // identity at first sight and compares the view's content afterwards; it
+    // never keeps the view. Both new members carry a default member
+    // initializer: GCC's -Wmissing-field-initializers (-Wextra, -Werror in
+    // the OpenBMC builds) does not fire for them when a producer's
+    // eight-field positional initializer leaves them out.
+    std::string_view identity = {};
 };
 } // namespace tal

@@ -67,9 +67,9 @@ nst_definitions_hpp = nst_catalogue_gen[2]
 # The libnst schema database: the same catalog in the format libnst loads
 # (schema_db.fbs, vendored under catalogue/tools/libzapp with its provenance),
 # compiled by flatc into the .bin the module hands to nst::SchemaDatabase::Load.
-# flatc comes from flatbuffers-native in the image build; libnst's own
-# schema_db/*.json are compiled the same way.
-flatc = find_program('flatc')
+# flatc comes from flatbuffers-native in the image build and is resolved
+# in the top-level meson.build with libnst; libnst's own schema_db/*.json
+# are compiled the same way.
 nst_schema_db_fbs = catalogue_root / 'tools/libzapp/schema_db.fbs'
 nst_schema_db_bin = custom_target(
     'nst-schema-db-bin',

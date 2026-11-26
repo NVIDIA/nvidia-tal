@@ -272,9 +272,12 @@ struct FakeNst : ::nst::Nst
         return out;
     }
 
+    /** SetConfig throws for this one key only (-1: none); a library that
+     *  rejects the endpoint while everything else takes. */
+    std::atomic<int> setConfigThrowsOnKey{-1};
     void SetConfig(::nst::ConfigKey key, ::nst::ConfigValue value) override
     {
-        if (setConfigThrows)
+        if (setConfigThrows || static_cast<int>(key) == setConfigThrowsOnKey)
         {
             throw std::runtime_error("SetConfig refused");
         }
@@ -1050,6 +1053,37 @@ TEST_F(SendFailure, TenFailuresSuspendAndArmRecovery)
     EXPECT_EQ(fake.dispatches, NstModule::kMaxConsecutiveFailures);
 }
 
+TEST_F(SendFailure, SuspendedIsStillRunningButNotConnected)
+{
+    // There is no Degraded state. A module that retries by itself stays
+    // Running with reason None; connected drops to false while it retries.
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m.nstParticipant();
+        return p && p->state == S::Running && p->connected;
+    }));
+    EXPECT_EQ(m.nstParticipant()->reason, R::None);
+    suspend();
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m.nstParticipant();
+        return p && !p->connected;
+    }));
+    const auto during = *m.nstParticipant();
+    EXPECT_EQ(during.state, S::Running);
+    EXPECT_EQ(during.reason, R::None);
+    // Recovery: connected again, still Running.
+    fake.dispatchOk = true;
+    m.runRecoveryNowForTest();
+    ASSERT_TRUE(waitFor([&] { return m.counters().recoveries == 1; }));
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m.nstParticipant();
+        return p && p->connected;
+    }));
+    EXPECT_EQ(m.nstParticipant()->state, S::Running);
+    EXPECT_EQ(m.nstParticipant()->reason, R::None);
+}
+
 TEST_F(SendFailure, RecoverySucceedsAndSendsManifest)
 {
     suspend();
@@ -1547,6 +1581,589 @@ TEST_F(WithSettings, RepeatedUnusableTransportCountsOneFailure)
     ASSERT_TRUE(waitFor([&] { return m->counters().configApplied == 3; }));
     EXPECT_EQ(m->counters().failures, 2u);
     EXPECT_FALSE(m->streaming());
+}
+
+// ---- participant read-out (com.nvidia.Telemetry.Nst.Participant): the
+// module reports its lifecycle in the PDI's three states, a Reason and
+// Connected; the settings object is the only way to change it.
+
+TEST(NstParticipant, ReadoutBeforeInitIsStoppedLibraryNotReady)
+{
+    NstModule m(kCatalogue);
+    // Before namespaceInit the read-out is the published default: Stopped,
+    // LibraryNotReady (the object exists from daemon start).
+    const auto p = m.nstParticipant();
+    ASSERT_TRUE(p.has_value());
+    EXPECT_EQ(p->state, tal::nst::ParticipantState::Stopped);
+    EXPECT_EQ(p->reason, tal::nst::ParticipantReason::LibraryNotReady);
+    EXPECT_FALSE(p->connected);
+}
+
+TEST_F(WithSettings, ParticipantIsRunningWhenStreamingAndStoppedWhenDisabled)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    start(enabledAt("127.0.0.1"));
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m->nstParticipant();
+        return p && p->state == S::Running;
+    }));
+    auto p = *m->nstParticipant();
+    EXPECT_EQ(p.reason, R::None);
+    EXPECT_TRUE(p.connected);
+
+    // The settings change to Enabled false: the module re-reads them on
+    // the worker and the read-out becomes Stopped/Disabled.
+    Properties off = enabledAt("127.0.0.1");
+    off["Enabled"] = false;
+    settings.set(off);
+    settings.change();
+    ASSERT_TRUE(waitFor([&] {
+        auto q = m->nstParticipant();
+        return q && q->state == S::Stopped;
+    }));
+    p = *m->nstParticipant();
+    EXPECT_EQ(p.reason, R::Disabled);
+    EXPECT_FALSE(p.connected);
+    EXPECT_EQ(settings.reads, 2u);
+}
+
+TEST_F(WithSettings,
+       ParticipantIsFailedOnAnUnusableTransportUntilTheSettingsChange)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    Properties p = enabledAt("127.0.0.1");
+    p["Transport"] =
+        std::string("com.nvidia.Telemetry.Nst.Transport.QUICStream");
+    start(p);
+    ASSERT_TRUE(waitFor([&] {
+        auto q = m->nstParticipant();
+        return q && q->state == S::Failed;
+    }));
+    const auto readout = *m->nstParticipant();
+    // The Reason is the enumeration a reader maps without parsing text.
+    EXPECT_EQ(readout.reason, R::TransportNotAllowed);
+    EXPECT_FALSE(readout.connected);
+    // The way out of Failed is the settings object: once it changes (the
+    // PropertiesChanged path), the read-out leaves Failed (Stopped here:
+    // Enabled false).
+    Properties off = enabledAt("127.0.0.1");
+    off["Enabled"] = false;
+    settings.set(off);
+    settings.change();
+    ASSERT_TRUE(waitFor([&] {
+        auto q = m->nstParticipant();
+        return q && q->state == S::Stopped;
+    }));
+    EXPECT_EQ(m->nstParticipant()->reason, R::Disabled);
+}
+
+TEST_F(WithSettings, ParticipantIsFailedWithInvalidConfigurationOnPortZero)
+{
+    // A malformed destination that is not the transport: the other Failed
+    // reason.
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    start(enabledAt("127.0.0.1", 0));
+    ASSERT_TRUE(waitFor([&] {
+        auto q = m->nstParticipant();
+        return q && q->state == S::Failed;
+    }));
+    EXPECT_EQ(m->nstParticipant()->reason, R::InvalidConfiguration);
+    EXPECT_FALSE(m->nstParticipant()->connected);
+}
+
+TEST_F(WithSettings, ParticipantChangesReachTheSubscriberThroughThePost)
+{
+    using S = tal::nst::ParticipantState;
+    // The module keeps posting changes while it tears down (the fixture
+    // outlives this body), so the subscriber's state lives on the heap and
+    // is held by the callbacks, not on this frame.
+    struct Seen
+    {
+        std::mutex mu;
+        std::vector<tal::nst::ParticipantReadout> readouts;
+        std::atomic<unsigned> posted{0};
+    };
+    auto seen = std::make_shared<Seen>();
+    start(enabledAt("127.0.0.1"));
+    m->onNstParticipantChanged([seen](const tal::nst::ParticipantReadout& r) {
+        std::lock_guard<std::mutex> lock(seen->mu);
+        seen->readouts.push_back(r);
+    }, [seen](std::function<void()> job) {
+        ++seen->posted;
+        job(); // inline: the test has no loop of its own
+    });
+    ASSERT_TRUE(waitFor([&] {
+        std::lock_guard<std::mutex> lock(seen->mu);
+        return !seen->readouts.empty() &&
+               seen->readouts.back().state == S::Running;
+    }));
+    EXPECT_GE(seen->posted.load(), 1u);
+    // one callback per change: no two consecutive read-outs are equal
+    std::lock_guard<std::mutex> lock(seen->mu);
+    for (size_t i = 1; i < seen->readouts.size(); ++i)
+    {
+        EXPECT_NE(seen->readouts[i], seen->readouts[i - 1])
+            << "duplicate delivery at " << i;
+    }
+}
+
+// ---- participant read-out, row by row. A producer loop stands in for the
+// daemon: the module's post queues the job on whatever thread calls it,
+// the test thread drains the queue, so every callback is observed where a
+// daemon would observe it.
+
+namespace
+{
+
+struct ParticipantLoop
+{
+    std::mutex mu;
+    std::deque<std::function<void()>> jobs;
+    std::vector<tal::nst::ParticipantReadout> seen;
+    std::vector<std::thread::id> postedFrom; // the thread of every post
+    std::vector<std::thread::id> calledOn;   // the thread of every callback
+
+    size_t queued()
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        return jobs.size();
+    }
+    /** Test thread: run every queued job here, as a loop would. */
+    size_t drain()
+    {
+        std::deque<std::function<void()>> batch;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            batch.swap(jobs);
+        }
+        for (auto& job : batch)
+        {
+            job();
+        }
+        return batch.size();
+    }
+    std::vector<tal::nst::ParticipantReadout> readouts()
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        return seen;
+    }
+    std::optional<tal::nst::ParticipantReadout> last()
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        if (seen.empty())
+        {
+            return std::nullopt;
+        }
+        return seen.back();
+    }
+};
+
+/** Subscribe `m` to `loop`; `probe` runs inside every post (worker side).
+ *  The callbacks hold the loop weakly: a posted job captures the callback,
+ *  the loop queues the job, so a strong capture would make every job left
+ *  undrained at the end of a test a reference cycle (seen by the leak
+ *  sanitizer as the queued jobs and their read-outs). */
+static void subscribe(NstModule& m,
+                      const std::shared_ptr<ParticipantLoop>& loop,
+                      std::function<void()> probe = {})
+{
+    std::weak_ptr<ParticipantLoop> weak = loop;
+    m.onNstParticipantChanged([weak](const tal::nst::ParticipantReadout& r) {
+        auto loop = weak.lock();
+        if (!loop)
+        {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(loop->mu);
+        loop->seen.push_back(r);
+        loop->calledOn.push_back(std::this_thread::get_id());
+    }, [weak, probe](std::function<void()> job) {
+        if (probe)
+        {
+            probe();
+        }
+        auto loop = weak.lock();
+        if (!loop)
+        {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(loop->mu);
+        loop->postedFrom.push_back(std::this_thread::get_id());
+        loop->jobs.push_back(std::move(job));
+    });
+}
+
+/** Drain until the last delivered read-out satisfies `pred`. */
+template <typename Pred>
+static bool drainUntil(ParticipantLoop& loop, Pred pred)
+{
+    return waitFor([&] {
+        loop.drain();
+        auto r = loop.last();
+        return r && pred(*r);
+    });
+}
+
+} // namespace
+
+TEST(NstParticipantRows, MissingCatalogueIsStoppedLibraryNotReady)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    NstModule m("fixtures/does-not-exist.json");
+    ASSERT_TRUE(m.namespaceInit("nsmd"));
+    ASSERT_TRUE(waitFor([&] {
+        return m.catalogueState() == NstModule::CatalogueState::Missing;
+    }));
+    // No library without a catalogue: the row from daemon start stays.
+    const auto p = *m.nstParticipant();
+    EXPECT_EQ(p.state, S::Stopped);
+    EXPECT_EQ(p.reason, R::LibraryNotReady);
+    EXPECT_FALSE(p.connected);
+}
+
+TEST(NstParticipantRows, LibraryCreateFailureIsFailedLibraryLost)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    NstModule m(kCatalogue);
+    m.setLibraryFactoryForTest(
+        []() -> ::nst::NstPtr { throw std::runtime_error("no transport"); });
+    ASSERT_TRUE(m.namespaceInit("nsmd"));
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m.nstParticipant();
+        return p && p->state == S::Failed;
+    }));
+    const auto p = *m.nstParticipant();
+    EXPECT_EQ(p.reason, R::LibraryLost);
+    EXPECT_FALSE(p.connected);
+    // A null instance is the same row.
+    NstModule nul(kCatalogue);
+    nul.setLibraryFactoryForTest(
+        [] { return ::nst::NstPtr{nullptr, [](::nst::Nst*) noexcept {}}; });
+    ASSERT_TRUE(nul.namespaceInit("nsmd"));
+    ASSERT_TRUE(waitFor([&] {
+        auto q = nul.nstParticipant();
+        return q && q->state == S::Failed;
+    }));
+    EXPECT_EQ(nul.nstParticipant()->reason, R::LibraryLost);
+    EXPECT_FALSE(nul.nstParticipant()->connected);
+}
+
+TEST_F(WithSettings, LibraryReleasedAtTeardownIsDeliveredAsLibraryLost)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    auto loop = std::make_shared<ParticipantLoop>();
+    start(enabledAt("127.0.0.1"));
+    subscribe(*m, loop);
+    ASSERT_TRUE(drainUntil(*loop, [](const tal::nst::ParticipantReadout& r) {
+        return r.state == S::Running;
+    }));
+    const auto before = loop->readouts().size();
+    // The worker ends and releases the library: the last read-out it
+    // hands to the loop says so, as one more delivery.
+    m.reset();
+    loop->drain();
+    const auto last = loop->last();
+    ASSERT_TRUE(last.has_value());
+    EXPECT_EQ(last->state, S::Failed);
+    EXPECT_EQ(last->reason, R::LibraryLost);
+    EXPECT_FALSE(last->connected);
+    EXPECT_GT(loop->readouts().size(), before);
+}
+
+TEST_F(WithSettings, SettingsNotReadIsStoppedWhileTheReplyIsOutstanding)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    settings.holdReplies = true;
+    start(enabledAt("127.0.0.1"));
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m->nstParticipant();
+        return p && p->reason == R::SettingsNotRead;
+    }));
+    auto p = *m->nstParticipant();
+    EXPECT_EQ(p.state, S::Stopped);
+    EXPECT_FALSE(p.connected);
+    // the reply arrives: Running
+    settings.holdReplies = false;
+    settings.release();
+    ASSERT_TRUE(waitFor([&] {
+        auto q = m->nstParticipant();
+        return q && q->state == S::Running;
+    }));
+    EXPECT_EQ(m->nstParticipant()->reason, R::None);
+}
+
+TEST_F(WithSettings, SettingsReadErrorIsStoppedSettingsNotReadAndRetried)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    start(enabledAt("127.0.0.1"), "GetAll failed: no reply");
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m->nstParticipant();
+        return p && p->reason == R::SettingsNotRead;
+    }));
+    const auto p = *m->nstParticipant();
+    EXPECT_EQ(p.state, S::Stopped);
+    EXPECT_FALSE(p.connected);
+    // a good reply on the next read leaves the row
+    settings.set(enabledAt("127.0.0.1"));
+    settings.change();
+    ASSERT_TRUE(waitFor([&] {
+        auto q = m->nstParticipant();
+        return q && q->state == S::Running;
+    }));
+    EXPECT_EQ(m->nstParticipant()->reason, R::None);
+}
+
+TEST_F(WithSettings, DisabledIsStoppedWithTheReason)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    Properties off = enabledAt("127.0.0.1");
+    off["Enabled"] = false;
+    start(off);
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m->nstParticipant();
+        return p && p->reason == R::Disabled;
+    }));
+    const auto p = *m->nstParticipant();
+    EXPECT_EQ(p.state, S::Stopped);
+    EXPECT_FALSE(p.connected);
+}
+
+TEST_F(WithSettings, EnabledWithoutADestinationIsFailedInvalidConfiguration)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    start(enabledAt(""));
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m->nstParticipant();
+        return p && p->state == S::Failed;
+    }));
+    const auto p = *m->nstParticipant();
+    EXPECT_EQ(p.reason, R::InvalidConfiguration);
+    EXPECT_FALSE(p.connected);
+}
+
+TEST_F(WithSettings, LibraryRejectingTheConfigurationIsFailedUntilItTakes)
+{
+    // The library rejects the endpoint on the first apply: the destination
+    // never reached the library and the row is Failed/InvalidConfiguration
+    // (the settings do carry a destination; the library refused it).
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    fake.setConfigThrowsOnKey =
+        static_cast<int>(::nst::ConfigKey::ENDPOINT_URL);
+    start(enabledAt("127.0.0.1"));
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m->nstParticipant();
+        return p && p->state == S::Failed;
+    }));
+    const auto p = *m->nstParticipant();
+    EXPECT_EQ(p.reason, R::InvalidConfiguration);
+    EXPECT_FALSE(p.connected);
+    // The next settings read tries the library again; once it takes,
+    // Running.
+    fake.setConfigThrowsOnKey = -1;
+    settings.change();
+    ASSERT_TRUE(waitFor([&] {
+        auto q = m->nstParticipant();
+        return q && q->state == S::Running;
+    }));
+    EXPECT_TRUE(m->nstParticipant()->connected);
+}
+
+TEST_F(SendFailure, RunningConnectedWhileSendsSucceed)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m.nstParticipant();
+        return p && p->state == S::Running;
+    }));
+    const auto p = *m.nstParticipant();
+    EXPECT_EQ(p.reason, R::None);
+    EXPECT_TRUE(p.connected);
+}
+
+TEST_F(SendFailure, SendFailingIsRunningNotConnected)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m.nstParticipant();
+        return p && p->connected;
+    }));
+    fake.dispatchOk = false;
+    push();
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m.nstParticipant();
+        return p && !p->connected;
+    }));
+    const auto p = *m.nstParticipant();
+    EXPECT_EQ(p.state, S::Running);
+    EXPECT_EQ(p.reason, R::None);
+    // a send that works again: connected, still Running
+    fake.dispatchOk = true;
+    push();
+    ASSERT_TRUE(waitFor([&] {
+        auto q = m.nstParticipant();
+        return q && q->connected;
+    }));
+    EXPECT_EQ(m.nstParticipant()->state, S::Running);
+    EXPECT_EQ(m.nstParticipant()->reason, R::None);
+}
+
+TEST_F(SendFailure, SuspendedIsRunningNotConnected)
+{
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    suspend();
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m.nstParticipant();
+        return p && !p->connected;
+    }));
+    const auto p = *m.nstParticipant();
+    EXPECT_EQ(p.state, S::Running);
+    EXPECT_EQ(p.reason, R::None);
+    // The module retries by itself: the recovery timer is armed at the
+    // initial delay, doubled for the next cycle.
+    EXPECT_EQ(m.recoveryBackoffForTest(), 2 * NstModule::kRecoveryInitial);
+}
+
+TEST_F(WithSettings, EachVisibleChangeIsDeliveredOnceAndNothingElse)
+{
+    using S = tal::nst::ParticipantState;
+    auto loop = std::make_shared<ParticipantLoop>();
+    start(enabledAt("127.0.0.1"));
+    subscribe(*m, loop);
+    ASSERT_TRUE(drainUntil(*loop, [](const tal::nst::ParticipantReadout& r) {
+        return r.state == S::Running && r.connected;
+    }));
+    const auto base = loop->readouts().size();
+    // A settings read that applies unchanged settings: a recomputation,
+    // nothing visible moves, nothing is delivered.
+    const auto applied = m->counters().configApplied;
+    settings.change();
+    ASSERT_TRUE(waitFor([&] { return m->counters().configApplied > applied; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(loop->drain(), 0u);
+    EXPECT_EQ(loop->readouts().size(), base);
+    // Two visible changes: disabled, then enabled again. One delivery
+    // each, no equal neighbours.
+    Properties off = enabledAt("127.0.0.1");
+    off["Enabled"] = false;
+    settings.set(off);
+    settings.change();
+    ASSERT_TRUE(drainUntil(*loop, [](const tal::nst::ParticipantReadout& r) {
+        return r.state == S::Stopped;
+    }));
+    settings.set(enabledAt("127.0.0.1"));
+    settings.change();
+    ASSERT_TRUE(drainUntil(*loop, [&](const tal::nst::ParticipantReadout& r) {
+        return r.state == S::Running && r.connected;
+    }));
+    const auto seen = loop->readouts();
+    EXPECT_GE(seen.size(), base + 2);
+    for (size_t i = 1; i < seen.size(); ++i)
+    {
+        EXPECT_NE(seen[i], seen[i - 1]) << "duplicate delivery at " << i;
+    }
+}
+
+TEST_F(WithSettings, SubscriptionReplaysTheCurrentReadoutOnce)
+{
+    using S = tal::nst::ParticipantState;
+    start(enabledAt("127.0.0.1"));
+    ASSERT_TRUE(waitFor([&] {
+        auto p = m->nstParticipant();
+        return p && p->state == S::Running;
+    }));
+    const auto current = *m->nstParticipant();
+    auto loop = std::make_shared<ParticipantLoop>();
+    subscribe(*m, loop);
+    ASSERT_TRUE(waitFor([&] { return loop->queued() >= 1; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(loop->drain(), 1u);
+    ASSERT_EQ(loop->readouts().size(), 1u);
+    EXPECT_EQ(loop->readouts()[0], current);
+    // nothing else follows while nothing changes
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(loop->drain(), 0u);
+}
+
+TEST_F(WithSettings, ASecondSubscriberReplacesTheFirst)
+{
+    using S = tal::nst::ParticipantState;
+    auto first = std::make_shared<ParticipantLoop>();
+    auto second = std::make_shared<ParticipantLoop>();
+    start(enabledAt("127.0.0.1"));
+    subscribe(*m, first);
+    ASSERT_TRUE(drainUntil(*first, [](const tal::nst::ParticipantReadout& r) {
+        return r.state == S::Running;
+    }));
+    subscribe(*m, second);
+    ASSERT_TRUE(drainUntil(*second, [](const tal::nst::ParticipantReadout& r) {
+        return r.state == S::Running;
+    }));
+    const auto firstCount = first->readouts().size();
+    Properties off = enabledAt("127.0.0.1");
+    off["Enabled"] = false;
+    settings.set(off);
+    settings.change();
+    ASSERT_TRUE(drainUntil(*second, [](const tal::nst::ParticipantReadout& r) {
+        return r.state == S::Stopped;
+    }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(first->drain(), 0u);
+    EXPECT_EQ(first->readouts().size(), firstCount);
+    // the module posts to the second loop only, from its worker
+    m.reset();
+    EXPECT_EQ(first->drain(), 0u);
+}
+
+TEST_F(WithSettings, CallbackRunsOnTheLoopThreadNeverOnTheWorker)
+{
+    using S = tal::nst::ParticipantState;
+    auto loop = std::make_shared<ParticipantLoop>();
+    start(enabledAt("127.0.0.1"));
+    // The probe runs inside every post, on the posting thread: a reader
+    // call must go through, so no module lock is held while posting. The
+    // counter lives on the heap: the module still posts (LibraryLost)
+    // while the fixture tears down, after this frame is gone.
+    auto probed = std::make_shared<std::atomic<unsigned>>(0);
+    NstModule* module = m.get();
+    subscribe(*m, loop, [probed, module] {
+        if (module->nstParticipant().has_value())
+        {
+            ++*probed;
+        }
+    });
+    ASSERT_TRUE(waitFor([&] { return loop->queued() >= 1; }));
+    // queued, not called: the module never invokes the callback itself
+    EXPECT_TRUE(loop->readouts().empty());
+    ASSERT_TRUE(drainUntil(*loop, [](const tal::nst::ParticipantReadout& r) {
+        return r.state == S::Running;
+    }));
+    const auto here = std::this_thread::get_id();
+    std::lock_guard<std::mutex> lock(loop->mu);
+    ASSERT_FALSE(loop->calledOn.empty());
+    for (const auto& id : loop->calledOn)
+    {
+        EXPECT_EQ(id, here);
+    }
+    ASSERT_FALSE(loop->postedFrom.empty());
+    for (const auto& id : loop->postedFrom)
+    {
+        EXPECT_NE(id, here);
+    }
+    EXPECT_EQ(probed->load(), loop->postedFrom.size());
 }
 
 TEST_F(WithSettings, ActuationEndpointIsTheTelemetryHostAndPortOverTcp)

@@ -152,6 +152,7 @@ Endpoints endpointsFrom(const Properties& props)
         {
             out.problem = "transport '" + transport +
                           "' not usable by a producer: UDP only";
+            out.transportProblem = true;
         }
         else if (port == 0)
         {

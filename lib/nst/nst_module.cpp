@@ -276,6 +276,7 @@ class NstModule::Worker
             }
             owner_.channel_.reset();
             owner_.nst_.reset();
+            owner_.libraryLost_ = true; // the read-out says LibraryLost
             owner_.publishState();
         }
         catch (const std::exception& e)
@@ -443,6 +444,7 @@ bool NstModule::namespaceInit(const std::string& processName)
             }
             catch (const std::exception& e)
             {
+                libraryFailed_ = true; // the read-out says LibraryLost
                 failure(Fail::Config, std::string("create: ") + e.what());
             }
             publishState();
@@ -1512,13 +1514,16 @@ NstModule::State NstModule::currentState() const noexcept
 void NstModule::publishState() noexcept
 {
     const State now = currentState();
-    if (now == lastPublished_)
+    if (now != lastPublished_)
     {
-        return;
+        lastPublished_ = now;
+        std::lock_guard<std::mutex> lock(mutex_);
+        state_ = now;
     }
-    lastPublished_ = now;
-    std::lock_guard<std::mutex> lock(mutex_);
-    state_ = now;
+    // The participant read-out depends on more than the flags (settings
+    // read, settings problem, endpoint, device count): derived on every
+    // publish, handed on only when it moved.
+    publishParticipant();
 }
 
 void NstModule::setLibraryFactoryForTest(LibraryFactory factory)
@@ -2441,6 +2446,10 @@ void NstModule::workerApplyConfig(bool enabled, std::string endpoint,
     }
     const bool wasEnabled = enabled_;
     enabled_ = enabled;
+    // A configuration has reached the module, whether from the settings
+    // object or from a daemon calling applyConfig itself: the participant
+    // read-out no longer says "settings not read yet".
+    settingsRead_ = true;
     if (!endpoint.empty() && !isNumericUdpEndpoint(endpoint))
     {
         failure(Fail::Config, "endpoint '" + endpoint +
@@ -2520,10 +2529,12 @@ void NstModule::workerApplyConfig(bool enabled, std::string endpoint,
     catch (const std::exception& e)
     {
         active_ = false;
+        applyRejected_ = true; // the read-out says InvalidConfiguration
         failure(Fail::Config, e.what());
         publishState();
         return;
     }
+    applyRejected_ = false;
     {
         // Counter and flags in one critical section: a reader that sees the
         // count sees the configuration it counts.
@@ -2627,8 +2638,10 @@ void NstModule::workerSettingsReply(const nst_settings::Properties& props,
     {
         failure(Fail::Settings, error);
         worker_->armSettingsRetry(kSettingsRetry);
+        publishState(); // Stopped, SettingsNotRead until a read succeeds
         return;
     }
+    settingsRead_ = true;
     // Typed properties (Address, Port, Transport, ActuationEnabled)
     // composed into the two libnst URIs; a destination the producer cannot
     // use streams nothing and is counted.
@@ -2641,6 +2654,7 @@ void NstModule::workerSettingsReply(const nst_settings::Properties& props,
         failure(Fail::Config, endpoints.problem);
     }
     lastSettingsProblem_ = endpoints.problem;
+    lastSettingsTransport_ = endpoints.transportProblem;
     workerApplyConfig(endpoints.enabled, endpoints.telemetry,
                       endpoints.actuation);
 }
@@ -3401,6 +3415,192 @@ void NstModule::onNstDeviceChanged(tal::nst::DeviceReadoutChanged cb,
         }
         emitLogs(logs);
     });
+}
+
+// ---------------------------------------------------------- participant
+
+std::optional<tal::nst::ParticipantReadout>
+    NstModule::nstParticipant() const noexcept
+{
+    try
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return participant_;
+    }
+    catch (...)
+    {
+        return std::nullopt;
+    }
+}
+
+void NstModule::onNstParticipantChanged(tal::nst::ParticipantChanged cb,
+                                        tal::nst::LoopPost post) noexcept
+{
+    contained(mutex_, counters_, [&] {
+        DeferredLogs logs;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const bool had = participantSubscriber_.has_value();
+            if (!cb || !post)
+            {
+                participantSubscriber_.reset();
+                logs.push_back(
+                    {false,
+                     had ? std::string("participant subscription cleared")
+                         : std::string("participant subscription refused: "
+                                       "empty callback or post")});
+            }
+            else
+            {
+                participantSubscriber_ = ParticipantSubscriber{
+                    std::move(cb), std::move(post), std::nullopt};
+                if (had)
+                {
+                    logs.push_back({false, "participant subscriber replaced: "
+                                           "one subscriber per process"});
+                }
+                // Replay on the worker, in order with later changes.
+                if (worker_)
+                {
+                    worker_->post([this] { publishParticipant(true); });
+                }
+            }
+        }
+        emitLogs(logs);
+    });
+}
+
+tal::nst::ParticipantReadout NstModule::participantNow() const noexcept
+{
+    // Three states and a Reason: Stopped says why in reason (Disabled,
+    // SettingsNotRead, LibraryNotReady); Running covers every state in
+    // which the module sends or retries by itself, connected telling
+    // which; Failed is a stored configuration this producer cannot use or
+    // a library that is gone. IngressUnavailable is a gateway reason and
+    // is never derived here.
+    using S = tal::nst::ParticipantState;
+    using R = tal::nst::ParticipantReason;
+    tal::nst::ParticipantReadout r;
+    if (!nst_)
+    {
+        if (libraryLost_ || libraryFailed_)
+        {
+            // The worker ended and released the library, or the library
+            // could not be created: a daemon restart is needed.
+            r.state = S::Failed;
+            r.reason = R::LibraryLost;
+        }
+        else
+        {
+            r.state = S::Stopped;
+            r.reason = R::LibraryNotReady;
+        }
+        return r;
+    }
+    if (!settingsRead_)
+    {
+        // No settings reply applied yet; a failed read is retried and
+        // stays in this row.
+        r.state = S::Stopped;
+        r.reason = R::SettingsNotRead;
+        return r;
+    }
+    if (!enabled_)
+    {
+        r.state = S::Stopped;
+        r.reason = R::Disabled;
+        return r;
+    }
+    if (!lastSettingsProblem_.empty())
+    {
+        r.state = S::Failed;
+        r.reason = lastSettingsTransport_ ? R::TransportNotAllowed
+                                          : R::InvalidConfiguration;
+        return r;
+    }
+    if (applyRejected_)
+    {
+        // The library refused the configuration; the next settings read
+        // tries it again. Before the no-destination row: a destination the
+        // library rejected on the first apply never became endpoint_.
+        r.state = S::Failed;
+        r.reason = R::InvalidConfiguration;
+        return r;
+    }
+    if (endpoint_.empty())
+    {
+        r.state = S::Failed;
+        r.reason = R::InvalidConfiguration;
+        return r;
+    }
+    if (suspended_ || sendFailing_)
+    {
+        // Retried by the module itself: Running, not connected.
+        r.state = S::Running;
+        r.reason = R::None;
+        r.connected = false;
+        return r;
+    }
+    // active_ follows enabled_ and the endpoint on every apply, so from
+    // here the configuration is applied and sends reach the endpoint.
+    r.state = S::Running;
+    r.reason = R::None;
+    r.connected = active_;
+    return r;
+}
+
+void NstModule::publishParticipant(bool replay) noexcept
+{
+    const tal::nst::ParticipantReadout now = participantNow();
+    const bool moved = now != lastParticipant_;
+    if (moved)
+    {
+        lastParticipant_ = now;
+    }
+    if (!moved && !replay)
+    {
+        return;
+    }
+    std::optional<ParticipantSubscriber> subscriber;
+    try
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        participant_ = lastParticipant_;
+        if (participantSubscriber_)
+        {
+            // A replay of what this subscriber already received (a change
+            // posted between its subscription and the replay job) is not
+            // posted twice: one callback per visible change.
+            if (!moved && participantSubscriber_->delivered == lastParticipant_)
+            {
+                return;
+            }
+            participantSubscriber_->delivered = lastParticipant_;
+            subscriber = participantSubscriber_;
+        }
+    }
+    catch (...)
+    {
+        return;
+    }
+    if (!subscriber)
+    {
+        return;
+    }
+    // Outside mutex_: the producer's post is its own queue push, the
+    // callback runs later on the producer's loop, never here.
+    try
+    {
+        subscriber->post([cb = subscriber->callback,
+                          readout = lastParticipant_] { cb(readout); });
+    }
+    catch (const std::exception& e)
+    {
+        logLine(LogLevel::Warning,
+                std::string("participant read-out not posted to the "
+                            "producer's loop: ") +
+                    e.what());
+    }
 }
 
 void NstModule::publishReadouts() noexcept

@@ -412,6 +412,18 @@ class NstModule : public TelemetryHandler
     void onNstDeviceChanged(tal::nst::DeviceReadoutChanged cb,
                             tal::nst::LoopPost post) noexcept override;
 
+    // --- participant read-out (Participant interface): the module reports
+    // its lifecycle, the producer publishes
+    // com.nvidia.Telemetry.Nst.Participant on its own tree ---
+    /** Any thread: the read-out the worker last published (mutex_). */
+    std::optional<tal::nst::ParticipantReadout>
+        nstParticipant() const noexcept override;
+    /** Producer thread. Stores the one subscriber under mutex_ and posts
+     *  one worker job that replays the current read-out through `post`.
+     *  Never blocks, never throws. */
+    void onNstParticipantChanged(tal::nst::ParticipantChanged cb,
+                                 tal::nst::LoopPost post) noexcept override;
+
     /** Settings seam, also callable directly (tests, or a daemon that owns
      *  the settings watch itself): enabled + numeric udp://host:port endpoint
      *  + tcp:// actuation ingress (empty = off). Applied on the worker. */
@@ -766,6 +778,16 @@ class NstModule : public TelemetryHandler
                            std::string actuationEndpoint) noexcept;
     void workerManifestNow() noexcept;
     void workerSettingsRead() noexcept;
+    /** Worker thread, after publishState(): derive the participant read-out
+     *  from the worker's flags (library, settings read, enabled, settings
+     *  problem, apply rejected, suspended, sendFailing, active, endpoint);
+     *  when State, Reason or Connected moved, store it under mutex_ and
+     *  hand one callback to the subscriber's `post` outside the lock.
+     *  `replay` reports the current read-out even when unchanged (new
+     *  subscriber). */
+    void publishParticipant(bool replay = false) noexcept;
+    /** Worker thread: the read-out as the flags stand now (no side effect). */
+    tal::nst::ParticipantReadout participantNow() const noexcept;
     /** Worker thread, one read's outcome: an error counts as Fail::Settings
      *  and arms the retry; properties are applied with workerApplyConfig. */
     void workerSettingsReply(const nst_settings::Properties& props,
@@ -833,6 +855,22 @@ class NstModule : public TelemetryHandler
         tal::nst::LoopPost post;
     };
     std::optional<ReadoutSubscriber> readoutSubscriber_;
+    /** The one participant subscriber; mutex_. */
+    struct ParticipantSubscriber
+    {
+        tal::nst::ParticipantChanged callback;
+        tal::nst::LoopPost post;
+        /** the read-out last handed to this subscriber's post; a replay
+         *  of a read-out it already has is not posted again */
+        std::optional<tal::nst::ParticipantReadout> delivered;
+    };
+    std::optional<ParticipantSubscriber> participantSubscriber_;
+    /** The participant read-out as last published; mutex_ (nstParticipant
+     *  reads it). Before namespaceInit it says what the daemon's object
+     *  says from start: Stopped, LibraryNotReady. */
+    tal::nst::ParticipantReadout participant_{
+        tal::nst::ParticipantState::Stopped,
+        tal::nst::ParticipantReason::LibraryNotReady, false};
     /** What the current subscriber was last told, by identity; worker-owned
      *  (publishReadouts diffs against it, the subscribe job clears it). */
     std::map<std::string, tal::nst::DeviceReadout> publishedReadouts_;
@@ -897,6 +935,13 @@ class NstModule : public TelemetryHandler
      *  last counted as Fail::Config: a repeat of the same reason on the
      *  next read is not counted again; empty when the last read had none. */
     std::string lastSettingsProblem_;
+    bool lastSettingsTransport_ = false; // the problem is the Transport
+    bool settingsRead_ = false;  // a settings reply has been applied once
+    bool libraryFailed_ = false; // the library could not be created
+    bool libraryLost_ = false;   // the worker ended and released the library
+    bool applyRejected_ = false; // the library rejected the last apply
+    tal::nst::ParticipantReadout
+        lastParticipant_;        // what the worker last published
     size_t consecutiveFailures_ = 0;
     uint64_t addedSinceSuccess_ = 0; // values in the library, not yet sent
     std::chrono::milliseconds recoveryBackoff_ = kRecoveryInitial;

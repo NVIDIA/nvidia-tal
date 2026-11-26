@@ -165,8 +165,8 @@ thread (`tal_nst.hpp:78-84`).
 
 ### Invariant to test
 
-The four test programs hold 167 tests (`nst_knobs_test` 29,
-`nst_settings_test` 12, `nst_module_test` 116, `nst_wire_schema_test`
+The four test programs hold 188 tests (`nst_knobs_test` 29,
+`nst_settings_test` 12, `nst_module_test` 137, `nst_wire_schema_test`
 10); `lib/test/tal_utest` adds the aggregator-level checks. The ones that pin the rules above:
 
 | rule | test (`lib/nst/test/*_test.cpp`) |
@@ -206,6 +206,8 @@ The four test programs hold 167 tests (`nst_knobs_test` 29,
 | read-out: snapshot from the registry; replay on subscribe; one callback per device change with complete lists; removal callback; handed to `post` on the worker and run on the producer's loop, never under the lock; one subscriber per process; a throwing `post` is counted and retried | `ReadoutSnapshotListsTheDeviceWithItsSensorsKnobsAndDetail`, `SubscribeReplaysEveryCurrentDevice`, `DeviceAppearingYieldsOneCallbackWithCompleteLists`, `DetailChangeYieldsOneCallbackWithTheNewDeviceId`, `LastRegistrationWithdrawnYieldsARemovedCallback`, `CallbackIsHandedToPostOnTheWorkerAndRunsOnTheProducerLoop`, `SecondSubscriberReplacesTheFirstAndIsLoggedOnce`, `EmptyCallbackClearsTheSubscription`, `PostThatThrowsIsCountedAndTheDeviceIsReportedAgain`; `lib/test/tal_utest.cpp`: `NstReadoutBeforeInitIsEmptyAndSubscribeIsDropped`, `NstReadoutIsReachableAndEmptyWithoutRegistrations` |
 | every counter has a stable name | `StatisticsSnapshotNamesEveryCounter`, `StatisticsFollowTheCounters`, `SnapshotsAreConsistentWhileTheWorkerChangesThem` |
 | generated rows match the loaded database | `GeneratedRowUnitsMatchTheLoadedDatabase`, `IntegerSensorTypesSaturateAtTheirLimits`, `ConversionsCoverEveryPrecision` |
+| every row of the participant table below (state, reason, connected) | `NstParticipant.ReadoutBeforeInitIsStoppedLibraryNotReady`, `NstParticipantRows.MissingCatalogueIsStoppedLibraryNotReady`, `LibraryCreateFailureIsFailedLibraryLost`, `WithSettings.LibraryReleasedAtTeardownIsDeliveredAsLibraryLost`, `SettingsNotReadIsStoppedWhileTheReplyIsOutstanding`, `SettingsReadErrorIsStoppedSettingsNotReadAndRetried`, `DisabledIsStoppedWithTheReason`, `EnabledWithoutADestinationIsFailedInvalidConfiguration`, `LibraryRejectingTheConfigurationIsFailedUntilItTakes`, `ParticipantIsFailedOnAnUnusableTransportUntilTheSettingsChange`, `ParticipantIsFailedWithInvalidConfigurationOnPortZero`, `ParticipantIsRunningWhenStreamingAndStoppedWhenDisabled`, `SendFailure.RunningConnectedWhileSendsSucceed`, `SendFailingIsRunningNotConnected`, `SuspendedIsRunningNotConnected`, `SuspendedIsStillRunningButNotConnected` |
+| one callback per change of state, reason or connected and none on an unchanged recomputation; the subscription replays the current read-out once; one subscriber per process; the callback runs through the producer's `post` on its loop, never on the worker, with no module lock held while posting | `WithSettings.EachVisibleChangeIsDeliveredOnceAndNothingElse`, `SubscriptionReplaysTheCurrentReadoutOnce`, `ASecondSubscriberReplacesTheFirst`, `CallbackRunsOnTheLoopThreadNeverOnTheWorker`, `ParticipantChangesReachTheSubscriberThroughThePost` |
 
 ### How to run the tests
 
@@ -312,7 +314,7 @@ rate-limited.
 | meson option | `nst` (feature, default `auto`: the module is built when libnst and flatc are found; `enabled` makes their absence a configure error; `disabled` never) (`meson_options.txt:40-45`, `meson.build:19-34`) |
 | compile definition | `ENABLE_NST` is defined for the whole library when the module is in; producers use their own guard |
 | dependencies | libnst (`nst_api.h`, transport, schema database loader), OpenSSL (SHA-256 of the identity), flatc (compiles the catalog to the schema database), sdbusplus and sdeventplus (the settings read on the worker's own connection, the worker loop); no phosphor-dbus-interfaces: the settings interface is addressed by name (`nst_settings.hpp:33-35`) and the module serves no object |
-| public NST types | `lib/include/nst/types.hpp`, namespace `tal::nst`, installed as `<nst/types.hpp>`: the types the generated header is written in (Definition, SchemaInfo, DefinitionRow, KnobType, KnobDefinition) the parameter types of the NST calls (DeviceInfo, KnobMeta, KnobApply, KnobDone, KnobStatus, LoopPost) and the read-out types (DeviceReadout, KnobReadout, DeviceReadoutChanged); tal.hpp defines no NST type, only the calls |
+| public NST types | `lib/include/nst/types.hpp`, namespace `tal::nst`, installed as `<nst/types.hpp>`: the types the generated header is written in (Definition, SchemaInfo, DefinitionRow, KnobType, KnobDefinition) the parameter types of the NST calls (DeviceInfo, KnobMeta, KnobApply, KnobDone, KnobStatus, LoopPost) and the read-out types (DeviceReadout, KnobReadout, DeviceReadoutChanged, ParticipantReadout, ParticipantState, ParticipantReason, ParticipantChanged); tal.hpp defines no NST type, only the calls |
 | generated at build | `lib/gen/nst/definitions.hpp` (the constants a producer includes as `<nst/definitions.hpp>`, installed to `/usr/include/nst`), `nvidia-5703.schemadb.bin` and its `.revision` sidecar, `sensor-manifest.static.json` (`lib/gen/nst/meson.build`) |
 | schema database path | `-Dnst-catalogue=<path>`, default `/usr/share/nst/schemas/nvidia-5703.schemadb.bin` (`meson_options.txt:46-51`, `NST_CATALOGUE_PATH :66-68`). The worker reads it after `namespaceInit` has returned (`:380-381`, `workerLoadCatalogue :1533`); records and registrations arriving meanwhile are held and mapped once it is in (`:1196-1220`); without it the module is inactive and logs `schema database ... not loaded` (`:1709`) |
 | producer build | the producer compiles with `<nst/definitions.hpp>` from a nvidia-tal built with NST; its own meson gates the NST code on that header |
@@ -872,6 +874,54 @@ The API (`tal.hpp`; types in `nst/types.hpp`, namespace `tal::nst`):
 
 Counters: `nst.readout_updates` (recomputations), `nst.readout_callbacks`
 (callbacks handed to `post`), `nst.readout_post_failed` (STATISTICS.md).
+
+### Participant read-out
+
+The second thing the producer publishes for the module is its lifecycle:
+one object with `com.nvidia.Telemetry.Nst.Participant` (PDI, OEM
+namespace), Role `Producer`, Name the daemon's (`nsmd`, `pldmd`), on the
+producer's own service at `/xyz/openbmc_project/telemetry/nst/participant`.
+It is the one interface every NST participant has (the gateway publishes
+it too), so every participant can be found by this interface name alone;
+the settings object stays the only configuration contract, and the
+interface has no method. The producer publishes the object as soon as it
+starts (Stopped, LibraryNotReady), before the module exists, so a
+participant is never invisible. The module serves nothing on D-Bus; the
+API (`tal.hpp`, types in `nst/types.hpp`):
+
+- `nstParticipant()`: snapshot (`participant_` under `mutex_`), any thread.
+  `state` is one of the PDI's three states, `reason` one of its Reason
+  members and `connected` whether the link is up, derived on the worker
+  after every flag publish (`participantNow`):
+
+  | Module | `state` | `reason` | `connected` |
+  |---|---|---|---|
+  | no library yet | `Stopped` | `LibraryNotReady` | false |
+  | library create threw or returned null, or the worker ended and released it | `Failed` | `LibraryLost` | false |
+  | no settings reply applied yet (a failed read is retried and stays here) | `Stopped` | `SettingsNotRead` | false |
+  | `Enabled` false | `Stopped` | `Disabled` | false |
+  | Transport not UDP | `Failed` | `TransportNotAllowed` | false |
+  | Port 0 | `Failed` | `InvalidConfiguration` | false |
+  | the library rejected the configuration (checked before the destination: a rejected endpoint never became the module's) | `Failed` | `InvalidConfiguration` | false |
+  | no destination while enabled | `Failed` | `InvalidConfiguration` | false |
+  | active, sends succeeding | `Running` | `None` | true |
+  | suspended after consecutive failures, or a Dispatch failing since the last success | `Running` | `None` | false |
+
+  The module retries by itself; there is no Degraded state: a link failure
+  is `Running` with `connected` false. `reason` is `None` only while
+  `Running`. `IngressUnavailable` is the gateway's reason for an ingress
+  it could not bind; a producer never derives it.
+- `onNstParticipantChanged(cb, post)`: one subscriber per process; the
+  current read-out is replayed once through `post` on subscription (a
+  change already handed to the same subscriber is not posted again), then
+  one callback per change of state, reason or connected, outside `mutex_`,
+  never on the worker (`publishParticipant`). An unchanged recomputation
+  delivers nothing.
+
+The way out of `Failed` is the settings object: a change to it is read on
+the worker and applied like any other (`workerSettingsRead` ->
+`workerSettingsReply` -> `workerApplyConfig`); a configuration the
+library rejected is tried again on the next read.
 
 ### Threads
 

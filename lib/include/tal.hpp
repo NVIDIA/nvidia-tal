@@ -212,6 +212,29 @@ class TelemetryAggregator
     static void onNstDeviceChanged(tal::nst::DeviceReadoutChanged cb,
                                    tal::nst::LoopPost post) noexcept;
 
+    /**
+     * @brief The participant read-out: how far the NST module has got
+     * with the stored settings (tal::nst::ParticipantReadout: State, Reason
+     * and Connected in the vocabulary of
+     * com.nvidia.Telemetry.Nst.Participant). The producer publishes it as the
+     * one Participant object of its service, Role Producer; the module serves
+     * nothing on D-Bus. A snapshot copied under the module's lock; any
+     * thread; nullopt before namespaceInit or without the module. Never
+     * throws.
+     */
+    static std::optional<tal::nst::ParticipantReadout>
+        nstParticipant() noexcept;
+    /**
+     * @brief Subscribe to participant read-out changes. One subscriber per
+     * process (a second call replaces the first). `cb` runs on the
+     * producer's loop through `post`, never under a module lock, never on
+     * the worker; the current read-out is replayed once on subscription,
+     * then one callback per change of State, Reason or Connected. Call
+     * after namespaceInit. Never throws.
+     */
+    static void onNstParticipantChanged(tal::nst::ParticipantChanged cb,
+                                        tal::nst::LoopPost post) noexcept;
+
     // Method to get all MRDs
     /**
      * @brief This API returns all metric report definitions for a shared mem

@@ -98,6 +98,9 @@ struct Endpoints
     /** Why `telemetry` is empty although Address is set (a transport the
      *  producer cannot use, Port 0); empty when there is nothing to report. */
     std::string problem;
+    /** The problem is the Transport (not UDP); false for any other
+     *  problem (Port 0) and when there is none. */
+    bool transportProblem = false;
     bool operator==(const Endpoints&) const = default;
 };
 Endpoints endpointsFrom(const Properties& props);

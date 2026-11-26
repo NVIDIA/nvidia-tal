@@ -255,6 +255,36 @@ void TelemetryAggregator::onNstDeviceChanged(tal::nst::DeviceReadoutChanged cb,
                   [&](TelemetryHandler& m) { m.onNstDeviceChanged(cb, post); });
 }
 
+std::optional<tal::nst::ParticipantReadout>
+    TelemetryAggregator::nstParticipant() noexcept
+{
+    if (!talInit)
+    {
+        return std::nullopt;
+    }
+    std::optional<tal::nst::ParticipantReadout> out;
+    forEachModule("nstParticipant", "", [&](TelemetryHandler& m) {
+        if (!out)
+        {
+            out = m.nstParticipant();
+        }
+    });
+    return out;
+}
+
+void TelemetryAggregator::onNstParticipantChanged(
+    tal::nst::ParticipantChanged cb, tal::nst::LoopPost post) noexcept
+{
+    if (!talInit)
+    {
+        lg2::error("namespaceInit for tal is not invoked");
+        return;
+    }
+    forEachModule("onNstParticipantChanged", "", [&](TelemetryHandler& m) {
+        m.onNstParticipantChanged(cb, post);
+    });
+}
+
 std::vector<nv::shmem::SensorValue>
     TelemetryAggregator::getAllMrds(const std::string& mrdNamespace)
 {

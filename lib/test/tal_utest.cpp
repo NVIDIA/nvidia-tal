@@ -84,6 +84,16 @@ TEST(TalPreInit, NstReadoutBeforeInitIsEmptyAndSubscribeIsDropped)
     EXPECT_EQ(calls, 0u);
 }
 
+TEST(TalPreInit, NstParticipantBeforeInitIsEmptyAndSubscribeIsDropped)
+{
+    EXPECT_FALSE(TelemetryAggregator::nstParticipant().has_value());
+    unsigned calls = 0;
+    EXPECT_NO_THROW(TelemetryAggregator::onNstParticipantChanged(
+        [&](const ParticipantReadout&) { ++calls; },
+        [](std::function<void()> job) { job(); }));
+    EXPECT_EQ(calls, 0u);
+}
+
 TEST(TalPreInit, RepeatCallsBeforeInitDoNotCrash)
 {
     // Exercises the repeatFailCount throttling guard (> 5 calls) up to and
@@ -279,6 +289,38 @@ TEST(TalPostInit, RegisterKnobIsRefusedByNonStreamingModules)
         [&applied](double, KnobDone) { applied = true; },
         [](std::function<void()> f) { f(); }));
     EXPECT_FALSE(applied);
+}
+
+TEST(TalPostInit, NstParticipantFollowsTheStreamingModule)
+{
+    // Without the streaming module the stub modules keep the
+    // TelemetryHandler defaults: no participant read-out, no change
+    // callback. With the module built in, the module answers Stopped (no
+    // settings read in this process) and replays that once on subscription.
+    unsigned calls = 0;
+    EXPECT_NO_THROW(TelemetryAggregator::onNstParticipantChanged(
+        [&](const ParticipantReadout&) { ++calls; },
+        [](std::function<void()> job) { job(); }));
+#ifdef ENABLE_NST
+    ASSERT_TRUE(TelemetryAggregator::nstParticipant().has_value());
+    EXPECT_EQ(TelemetryAggregator::nstParticipant()->state,
+              ParticipantState::Stopped);
+    EXPECT_LE(calls, 1u);
+#else
+    EXPECT_FALSE(TelemetryAggregator::nstParticipant().has_value());
+    EXPECT_EQ(calls, 0u);
+#endif
+}
+
+TEST(TalPostInit, ReadoutTypesDefaultConstruct)
+{
+    KnobReadout knob{};
+    EXPECT_EQ(knob.locatorIndex, 0u);
+    DeviceReadout device;
+    EXPECT_TRUE(device.knobs.empty());
+    ParticipantReadout participant;
+    EXPECT_EQ(participant.state, ParticipantState::Stopped);
+    EXPECT_FALSE(participant.connected);
 }
 
 TEST(TalPostInit, UnregisterKnobDelegatesToModules)

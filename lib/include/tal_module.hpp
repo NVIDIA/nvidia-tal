@@ -147,6 +147,18 @@ class TelemetryHandler
                                     tal::nst::LoopPost /*post*/) noexcept
     {}
 
+    /** The participant read-out (tal.hpp nstParticipant,
+     *  onNstParticipantChanged). Modules that do not take part in NST
+     *  keep the defaults: no read-out, no callback (not a participant). */
+    virtual std::optional<tal::nst::ParticipantReadout>
+        nstParticipant() const noexcept
+    {
+        return std::nullopt;
+    }
+    virtual void onNstParticipantChanged(tal::nst::ParticipantChanged /*cb*/,
+                                         tal::nst::LoopPost /*post*/) noexcept
+    {}
+
     /** Module counters as flat `<module>.<name>` entries (snapshot, any
      *  thread). Modules without counters keep the default: empty. */
     virtual std::map<std::string, uint64_t> statistics() const

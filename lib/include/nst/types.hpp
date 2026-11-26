@@ -239,4 +239,66 @@ struct DeviceReadout
 using DeviceReadoutChanged =
     std::function<void(const DeviceReadout&, bool removed)>;
 
+/**
+ * The participant read-out: how far the module has got with the stored
+ * settings, in the vocabulary of com.nvidia.Telemetry.Nst.Participant
+ * (phosphor-dbus-interfaces). The producer publishes it as the one
+ * Participant object of its service (Role Producer, Name the daemon's), so
+ * every participant can be found by that interface name alone. The module
+ * serves nothing on D-Bus itself (nstParticipant,
+ * onNstParticipantChanged).
+ */
+enum class ParticipantState
+{
+    Stopped, /**< nothing is sent; reason says why */
+    Running, /**< the stored configuration was accepted and sends to the
+              *   gateway ingress are running; a link failure the module
+              *   retries by itself (suspended with the recovery timer
+              *   armed, sends failing since the last success) is still
+              *   Running with connected false */
+    Failed   /**< the stored settings cannot be applied as they are, or the
+              *   library is gone; nothing changes until the settings change
+              *   or the daemon restarts; reason says why */
+};
+
+/** Why the read-out is Stopped or Failed; None while Running. The members
+ *  are the PDI's Reason enumeration one to one. */
+enum class ParticipantReason
+{
+    None,                 /**< Running */
+    Disabled,             /**< the settings object says Enabled false */
+    SettingsNotRead,      /**< no settings reply applied yet (or the last
+                           *   read failed; retried) */
+    LibraryNotReady,      /**< the libnst instance is not created yet */
+    InvalidConfiguration, /**< malformed for a producer: port 0, a
+                           *   destination the library rejected, or no
+                           *   destination while enabled */
+    TransportNotAllowed,  /**< Transport is not UDP, the one transport a
+                           *   producer sends on */
+    IngressUnavailable,   /**< a gateway could not bind its ingress address
+                           *   and port; cleared by itself once the bind
+                           *   succeeds. A gateway-only reason: this module
+                           *   is a producer and never produces it */
+    LibraryLost           /**< the library instance could not be created or
+                           *   the worker ended; a daemon restart is needed */
+};
+
+struct ParticipantReadout
+{
+    ParticipantState state = ParticipantState::Stopped;
+    ParticipantReason reason = ParticipantReason::None;
+    bool connected = false; /**< the link is up: sends reach the gateway
+                             *   ingress with no failure since the last
+                             *   success; false while Running means
+                             *   retrying */
+    bool operator==(const ParticipantReadout&) const = default;
+};
+
+/** The change callback of onNstParticipantChanged: the complete current
+ *  read-out, once per change of state, reason or connected (coalesced),
+ *  replayed once on subscription. Runs on the producer's loop through the
+ *  LoopPost given at subscription, never under a module lock, never on
+ *  the worker. */
+using ParticipantChanged = std::function<void(const ParticipantReadout&)>;
+
 } // namespace tal::nst

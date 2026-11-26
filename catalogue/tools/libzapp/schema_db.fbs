@@ -1,0 +1,95 @@
+// SPDX-FileCopyrightText: Copyright 2026 NVIDIA Corporation. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// IDL file for the Zapp schema database: an on-device file, not a wire payload. The authored JSON
+// (libzapp/schema_db/zapp-manifest.schema.json) compiles unchanged with `flatc -b`, so field names
+// follow its PascalCase keys.
+
+namespace zapp.schemadb.v1;
+
+file_identifier "ZSDB";
+
+table MetadataEntry {
+  Key: string (required);
+  Value: string;
+}
+
+// Sensor class shared by sensor definitions
+table SensorSpecEntry {
+  Id: uint32;
+  // "pldm.<PLDMSensorUnits name>" or "gpumgmt.<GPUMgmtUnits name>" from zapp.fbs
+  Unit: string (required);
+  // Wire value type: byte, bool, int16, uint16, int32, uint32, int64, uint64,
+  // float32 or float64
+  Type: string (required);
+  Description: string;
+  Metadata: [MetadataEntry];
+}
+
+enum SensorStatus : ubyte {
+  active,
+  // Keeps the offset reserved; it must never be reused
+  retired
+}
+
+table SensorDefinition {
+  // sensor_id = SensorIdBase of the instance + IdOffset
+  IdOffset: int32;
+  // References SensorSpec.Id
+  SensorSpec: uint32;
+  // Default telemetry period in milliseconds; 0 when unspecified
+  PeriodMs: uint32;
+  // Lookup key, unique within the DeviceSchema
+  Name: string (required);
+  Description: string;
+  Status: SensorStatus = active;
+}
+
+// A component of a device, instantiated by a ChildInstance with ComponentId = Id
+table ChildDevice {
+  Id: string (required);
+  SchemaId: uint32;
+}
+
+// Class of device; Id is the 28-bit schema id, unique within the IanaId namespace
+table DeviceSchema {
+  Id: uint32;
+  Name: string (required);
+  Version: string;
+  Type: string;
+  Manufacturer: string;
+  Model: string;
+  HWRevision: string;
+  Description: string;
+  ChildDevices: [ChildDevice];
+  Sensors: [SensorDefinition];
+}
+
+table ChildInstance {
+  InstanceId: string (required);
+  ComponentId: string (required);
+  // Absolute base for this component's sensor ids
+  SensorIdBase: uint32;
+  ChildInstances: [ChildInstance];
+}
+
+// Telemetry producer: a device registered with this SchemaId binds to the instance
+table Instance {
+  Id: string (required);
+  SchemaId: uint32;
+  SensorIdBase: uint32;
+  ChildInstances: [ChildInstance];
+}
+
+table SchemaDatabase {
+  FormatVersion: uint32;
+  IanaId: uint32;
+  Owner: string (required);
+  // Identifies this file revision; published revisions are immutable
+  Revision: string (required);
+  SensorSpecs: [SensorSpecEntry] (required);
+  DeviceSchemas: [DeviceSchema] (required);
+  Instances: [Instance];
+}
+
+root_type SchemaDatabase;

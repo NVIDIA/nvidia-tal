@@ -1,0 +1,58 @@
+{
+ "name": "gpu",
+ "class_id": 1,
+ "type": "GPU",
+ "description": "GPU (NSM device): average die temperature (TAVG) and thermal limit margin (TLIMIT), power and energy, the enforced and requested base power limit. Source: libnsm/NSM commands and the VR-NVL GPU configuration.",
+ "sensors": [
+  {
+   "name": "tavg",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "GPU average die temperature (TAVG), degrees C (Redfish HGX_GPU_N_TEMP_0)"
+  },
+  {
+   "name": "tlimit",
+   "type": "temperature_margin",
+   "period": "150ms",
+   "description": "Margin to the GPU thermal limit (TLIMIT), degrees C; positive = headroom"
+  },
+  {
+   "name": "power",
+   "type": "power",
+   "period": "150ms",
+   "description": "Power, watts"
+  },
+  {
+   "name": "dram_power",
+   "type": "power",
+   "period": "150ms",
+   "description": "DRAM (HBM) power, watts"
+  },
+  {
+   "name": "energy",
+   "type": "energy",
+   "period": "150ms",
+   "description": "Cumulative energy, joules (64-bit on the device)"
+  },
+  {
+   "name": "base_power_limit_enforced",
+   "type": "power_limit",
+   "period": "30s",
+   "description": "GPU base power limit the GPU enforces now, watts (Redfish Oem.Nvidia.GPUBasePowerWatts.SetPoint; the applied value of the announced knob)"
+  },
+  {
+   "name": "base_power_limit_requested_oneshot",
+   "type": "power_limit",
+   "period": "30s",
+   "description": "Last one-shot GPU base power limit requested, watts (GPUBasePowerWatts.RequestedOneshotSetPointWatts, the announced knob); NaN when none"
+  }
+ ],
+ "knobs": [
+  {
+   "name": "base_power_limit_oneshot",
+   "type": "GPUPower",
+   "announce": true,
+   "description": "GPU module base power limit, one-shot (Redfish Oem.Nvidia.GPUBasePowerWatts.SetPoint with Persistency=false); the Max LPS control"
+  }
+ ]
+}

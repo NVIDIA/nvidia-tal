@@ -1,0 +1,408 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gitlab-master.nvidia.com/dcgm/streaming-telemetry/zapp/schema-db/v1/zapp-manifest.schema.json",
+  "title": "Zapp Device Schema Database file (format v1, hierarchical)",
+  "description": "One file per platform and schema owner (IANA Private Enterprise Number), following the revised schema of 'Zapp Sensor Manifest Configuration'. SensorSpecs define sensor classes, DeviceSchemas define device classes with their sensors and child devices, and Instances instantiate a root device schema with absolute sensor id bases for every component. A root Instance is one telemetry producer: a libzapp device registered with the instance's SchemaId binds to it, so the file carries no device ids. A DeviceSchema without a root Instance can still be registered as a device of its own, with base 0 and no children. On the device the file ships compiled with `flatc -b api/flatbuffer/schemadb/v1/schema_db.fbs`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "FormatVersion",
+    "IanaId",
+    "Owner",
+    "Revision",
+    "SensorSpecs",
+    "DeviceSchemas"
+  ],
+  "properties": {
+    "FormatVersion": {
+      "const": 1,
+      "description": "Version of this file format. Bumped only by the format owner."
+    },
+    "IanaId": {
+      "$ref": "#/$defs/uint32",
+      "description": "IANA Private Enterprise Number of the organisation that owns every schema id in this file. NVIDIA = 5703."
+    },
+    "Owner": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Organisation or team maintaining the file (informational)."
+    },
+    "Revision": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Revision of this file as a whole. Every published revision is immutable."
+    },
+    "SensorSpecs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/SensorSpec"
+      }
+    },
+    "DeviceSchemas": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/DeviceSchema"
+      }
+    },
+    "Instances": {
+      "type": "array",
+      "description": "Root instances, at most one per SchemaId; Id values are unique.",
+      "items": {
+        "$ref": "#/$defs/Instance"
+      }
+    }
+  },
+  "$defs": {
+    "uint32": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "schema_id": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 268435455,
+      "description": "Compact 28-bit schema identifier passed to libzapp AddDevice (UUIDv8 version bits inserted by the library). Unique within the IanaId namespace, never reused for a different sensor contract."
+    },
+    "instance_id": {
+      "type": "string",
+      "pattern": "^[^/]+$",
+      "description": "Instance name; libzapp joins nested child instance ids with '/' into a lookup path."
+    },
+    "Metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Key"
+      ],
+      "properties": {
+        "Key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Value": {
+          "type": "string"
+        }
+      }
+    },
+    "SensorSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Sensor class.",
+      "required": [
+        "Id",
+        "Unit",
+        "Type"
+      ],
+      "properties": {
+        "Id": {
+          "$ref": "#/$defs/uint32",
+          "description": "Unique among SensorSpecs; never on the wire."
+        },
+        "Unit": {
+          "type": "string",
+          "description": "Namespace and enum value name from zapp.fbs: 'pldm.<PLDMSensorUnits>' or 'gpumgmt.<GPUMgmtUnits>', e.g. 'pldm.DegreesC'.",
+          "enum": [
+            "pldm.None",
+            "pldm.Unspecified",
+            "pldm.DegreesC",
+            "pldm.DegreesF",
+            "pldm.Kelvins",
+            "pldm.Volts",
+            "pldm.Amps",
+            "pldm.Watts",
+            "pldm.Joules",
+            "pldm.Coulombs",
+            "pldm.VA",
+            "pldm.Nits",
+            "pldm.Lumens",
+            "pldm.Lux",
+            "pldm.Candelas",
+            "pldm.KPa",
+            "pldm.PSI",
+            "pldm.Newtons",
+            "pldm.CFM",
+            "pldm.RPM",
+            "pldm.Hertz",
+            "pldm.Seconds",
+            "pldm.Minutes",
+            "pldm.Hours",
+            "pldm.Days",
+            "pldm.Weeks",
+            "pldm.Mils",
+            "pldm.Inches",
+            "pldm.Feet",
+            "pldm.CubicInches",
+            "pldm.CubicFeet",
+            "pldm.Meters",
+            "pldm.CubicCentimeters",
+            "pldm.CubicMeters",
+            "pldm.Liters",
+            "pldm.FluidOunces",
+            "pldm.Radians",
+            "pldm.Steradians",
+            "pldm.Revolutions",
+            "pldm.Cycles",
+            "pldm.Gravities",
+            "pldm.Ounces",
+            "pldm.Pounds",
+            "pldm.FootPounds",
+            "pldm.OunceInches",
+            "pldm.Gauss",
+            "pldm.Gilberts",
+            "pldm.Henries",
+            "pldm.Farads",
+            "pldm.Ohms",
+            "pldm.Siemens",
+            "pldm.Moles",
+            "pldm.Becquerels",
+            "pldm.PPM",
+            "pldm.Decibels",
+            "pldm.DbA",
+            "pldm.DbC",
+            "pldm.Grays",
+            "pldm.Sieverts",
+            "pldm.ColorTemperatureDegreesK",
+            "pldm.Bits",
+            "pldm.Bytes",
+            "pldm.Words",
+            "pldm.DoubleWords",
+            "pldm.QuadWords",
+            "pldm.Percentage",
+            "pldm.Pascals",
+            "pldm.Counts",
+            "pldm.Grams",
+            "pldm.NewtonMeters",
+            "pldm.Hits",
+            "pldm.Misses",
+            "pldm.Retries",
+            "pldm.OverrunsOverflows",
+            "pldm.Underruns",
+            "pldm.Collisions",
+            "pldm.Packets",
+            "pldm.Messages",
+            "pldm.Characters",
+            "pldm.Errors",
+            "pldm.CorrectedErrors",
+            "pldm.UncorrectableErrors",
+            "pldm.SquareMils",
+            "pldm.SquareInches",
+            "pldm.SquareFeet",
+            "pldm.SquareCentimeters",
+            "pldm.SquareMeters",
+            "pldm.OEMUnit",
+            "gpumgmt.None",
+            "gpumgmt.AbsoluteHumidity",
+            "gpumgmt.LinearVelocity",
+            "gpumgmt.RotationalAcceleration"
+          ]
+        },
+        "Type": {
+          "type": "string",
+          "enum": [
+            "byte",
+            "bool",
+            "int16",
+            "uint16",
+            "int32",
+            "uint32",
+            "int64",
+            "uint64",
+            "float32",
+            "float64"
+          ],
+          "description": "Wire value type, fixed for the life of every sensor that references this spec."
+        },
+        "Description": {
+          "type": "string"
+        },
+        "Metadata": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Metadata"
+          }
+        }
+      }
+    },
+    "SensorDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "sensor_id on the wire = SensorIdBase of the instance + IdOffset.",
+      "required": [
+        "IdOffset",
+        "SensorSpec",
+        "Name"
+      ],
+      "properties": {
+        "IdOffset": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647,
+          "description": "Unique signed offset within the DeviceSchema. SensorIdBase + IdOffset must fit int32. Append-only: a new sensor takes a free offset, and a retired offset is never reused."
+        },
+        "SensorSpec": {
+          "$ref": "#/$defs/uint32",
+          "description": "References SensorSpec.Id."
+        },
+        "PeriodMs": {
+          "$ref": "#/$defs/uint32",
+          "description": "Default telemetry period in milliseconds; 0 or absent when unspecified. Informational."
+        },
+        "Name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Stable machine-readable sensor name, unique within the DeviceSchema; the libzapp lookup key."
+        },
+        "Description": {
+          "type": "string"
+        },
+        "Status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "retired"
+          ],
+          "default": "active",
+          "description": "'retired' keeps the offset reserved; libzapp lookups skip it."
+        }
+      }
+    },
+    "ChildDevice": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A component of the device, instantiated by ChildInstance.ComponentId.",
+      "required": [
+        "Id",
+        "SchemaId"
+      ],
+      "properties": {
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Component id, unique within the parent DeviceSchema."
+        },
+        "SchemaId": {
+          "$ref": "#/$defs/schema_id"
+        }
+      }
+    },
+    "DeviceSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Device class: its own sensors and its child devices. At least one of Sensors or ChildDevices is present.",
+      "required": [
+        "Id",
+        "Name"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "Sensors"
+          ]
+        },
+        {
+          "required": [
+            "ChildDevices"
+          ]
+        }
+      ],
+      "properties": {
+        "Id": {
+          "$ref": "#/$defs/schema_id"
+        },
+        "Name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "Version": {
+          "type": "string"
+        },
+        "Type": {
+          "type": "string",
+          "description": "Device type (GPU, CPU, HMC, ...)."
+        },
+        "Manufacturer": {
+          "type": "string"
+        },
+        "Model": {
+          "type": "string"
+        },
+        "HWRevision": {
+          "type": "string"
+        },
+        "Description": {
+          "type": "string"
+        },
+        "ChildDevices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChildDevice"
+          }
+        },
+        "Sensors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SensorDefinition"
+          }
+        }
+      }
+    },
+    "ChildInstance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "InstanceId",
+        "ComponentId",
+        "SensorIdBase"
+      ],
+      "properties": {
+        "InstanceId": {
+          "$ref": "#/$defs/instance_id",
+          "description": "Unique among its siblings."
+        },
+        "ComponentId": {
+          "type": "string",
+          "description": "References ChildDevice.Id of the enclosing instance's DeviceSchema."
+        },
+        "SensorIdBase": {
+          "$ref": "#/$defs/uint32",
+          "description": "Absolute base for this component's sensor ids. Sensor ids must be unique within the root instance."
+        },
+        "ChildInstances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChildInstance"
+          }
+        }
+      }
+    },
+    "Instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Id",
+        "SchemaId",
+        "SensorIdBase"
+      ],
+      "properties": {
+        "Id": {
+          "$ref": "#/$defs/instance_id"
+        },
+        "SchemaId": {
+          "$ref": "#/$defs/schema_id"
+        },
+        "SensorIdBase": {
+          "$ref": "#/$defs/uint32"
+        },
+        "ChildInstances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChildInstance"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,58 @@
+{
+ "name": "cpu",
+ "class_id": 2,
+ "type": "CPU",
+ "description": "NVIDIA Arm CPU module (PLDM terminus): die temperature average and limit, module and rail power, energy, the enforced EDPc limit. The product (Grace, Vera) is in the device detail, never in the schema.",
+ "sensors": [
+  {
+   "name": "die_temperature_avg",
+   "type": "temperature",
+   "period": "250ms",
+   "description": "Average over the die temperature sensors, read by pldmd from the CPU (PLDM)"
+  },
+  {
+   "name": "thermal_limit",
+   "type": "temperature_limit",
+   "period": "250ms",
+   "description": "Temperature limit enforced by the device, degrees C"
+  },
+  {
+   "name": "power",
+   "type": "power",
+   "period": "250ms",
+   "description": "Power, watts"
+  },
+  {
+   "name": "cpu_rail_power",
+   "type": "power",
+   "period": "250ms",
+   "description": "CPU rail power at the voltage regulator, watts"
+  },
+  {
+   "name": "soc_rail_power",
+   "type": "power",
+   "period": "250ms",
+   "description": "SoC rail power at the voltage regulator, watts"
+  },
+  {
+   "name": "energy",
+   "type": "energy",
+   "period": "250ms",
+   "description": "Cumulative energy, joules (64-bit on the device)"
+  },
+  {
+   "name": "edpc_enforced",
+   "type": "power_limit",
+   "period": "250ms",
+   "description": "EDPc power limit the CPU enforces now, watts"
+  }
+ ],
+ "knobs": [
+  {
+   "name": "tdp_limit_oneshot",
+   "type": "CPUPower",
+   "announce": true,
+   "description": "CPU TDP power limit, volatile PLDM effecter (TDPPowerVolatile), the knob pldmd announces today; one-shot like the GPU knob"
+  }
+ ]
+}

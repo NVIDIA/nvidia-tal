@@ -1,0 +1,5 @@
+{
+ "revision": "2026.11.30a-catalogue",
+ "manufacturer": "NVIDIA",
+ "note": "second delivery: the streamed Max LPS set; GPU rows 1 and 2 renamed tavg / tlimit (the GPU firmware terms); rows 8 and 10 renamed base_power_limit_enforced / base_power_limit_requested_oneshot and fed from the GPU base power limit control (GPUBasePowerWatts), offsets kept; the persistent request row (offset 9) is removed and its offset left unused; schema ids are plain device-type numbers 1 gpu, 2 cpu, 3 processor_module, 4 gpu_sma; periods are the measured producer cadences; 4 device schemas, 18 sensor definitions"
+}

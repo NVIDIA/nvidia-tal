@@ -115,6 +115,20 @@ class TelemetryHandler
     virtual void describeDevice(std::string_view /*identity*/,
                                 const tal::nst::DeviceInfo& /*info*/) noexcept
     {}
+    virtual bool registerKnob(const std::string& /*devicePath*/,
+                              const std::string& /*interface*/,
+                              const std::string& /*propName*/,
+                              const tal::nst::KnobMeta& /*meta*/,
+                              tal::nst::KnobApply /*apply*/,
+                              tal::nst::LoopPost /*post*/) noexcept
+    {
+        return false;
+    }
+    virtual void unregisterKnob(const std::string& /*devicePath*/,
+                                const std::string& /*interface*/,
+                                const std::string& /*propName*/) noexcept
+    {}
+
     /** Module counters as flat `<module>.<name>` entries (snapshot, any
      *  thread). Modules without counters keep the default: empty. */
     virtual std::map<std::string, uint64_t> statistics() const

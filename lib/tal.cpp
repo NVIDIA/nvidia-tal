@@ -171,6 +171,39 @@ void TelemetryAggregator::describeDevice(
     });
 }
 
+bool TelemetryAggregator::registerKnob(const std::string& devicePath,
+                                       const std::string& interface,
+                                       const std::string& propName,
+                                       const tal::nst::KnobMeta& meta,
+                                       tal::nst::KnobApply apply,
+                                       tal::nst::LoopPost post) noexcept
+{
+    if (!talInit)
+    {
+        lg2::error("namespaceInit for tal is not invoked");
+        return false;
+    }
+    bool accepted = false;
+    forEachModule("registerKnob", devicePath, [&](TelemetryHandler& m) {
+        accepted |= m.registerKnob(devicePath, interface, propName, meta, apply,
+                                   post);
+    });
+    return accepted;
+}
+
+void TelemetryAggregator::unregisterKnob(const std::string& devicePath,
+                                         const std::string& interface,
+                                         const std::string& propName) noexcept
+{
+    if (!talInit)
+    {
+        return;
+    }
+    forEachModule("unregisterKnob", devicePath, [&](TelemetryHandler& m) {
+        m.unregisterKnob(devicePath, interface, propName);
+    });
+}
+
 std::vector<nv::shmem::SensorValue>
     TelemetryAggregator::getAllMrds(const std::string& mrdNamespace)
 {

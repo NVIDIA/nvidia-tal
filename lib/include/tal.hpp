@@ -156,6 +156,22 @@ class TelemetryAggregator
     static void describeDevice(std::string_view identity,
                                const tal::nst::DeviceInfo& info) noexcept;
 
+    /**
+     * @brief Register a writable value as an actuation knob.
+     * @param post - hop onto the producer's loop; Apply always runs through it.
+     * @return true when a module accepted the knob.
+     */
+    static bool registerKnob(const std::string& devicePath,
+                             const std::string& interface,
+                             const std::string& propName,
+                             const tal::nst::KnobMeta& meta,
+                             tal::nst::KnobApply apply,
+                             tal::nst::LoopPost post) noexcept;
+    /** @brief Withdraw a knob (device gone). Never throws. */
+    static void unregisterKnob(const std::string& devicePath,
+                               const std::string& interface,
+                               const std::string& propName) noexcept;
+
     // Method to get all MRDs
     /**
      * @brief This API returns all metric report definitions for a shared mem

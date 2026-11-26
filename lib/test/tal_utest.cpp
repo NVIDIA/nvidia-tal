@@ -107,6 +107,20 @@ TEST(TalPreInit, DescribeDeviceBeforeInitIsNoOp)
         "GPU-0", DeviceInfo{"guid", "model", "serial"}));
 }
 
+TEST(TalPreInit, RegisterKnobBeforeInitReturnsFalse)
+{
+    KnobMeta meta;
+    EXPECT_FALSE(TelemetryAggregator::registerKnob(
+        "/xyz/knob", "xyz.Control.Power", "PowerCap", meta,
+        [](double, KnobDone) {}, [](std::function<void()> f) { f(); }));
+}
+
+TEST(TalPreInit, UnregisterKnobBeforeInitIsNoOp)
+{
+    EXPECT_NO_THROW(TelemetryAggregator::unregisterKnob(
+        "/xyz/knob", "xyz.Control.Power", "PowerCap"));
+}
+
 // =========================================================================
 // Init tests — call namespaceInit for the first (and only) time
 // =========================================================================
@@ -239,6 +253,27 @@ TEST(TalPostInit, DescribeDeviceDelegatesToModules)
     // The stub modules keep the TelemetryHandler default (nothing stored).
     EXPECT_NO_THROW(TelemetryAggregator::describeDevice(
         "GPU-0", DeviceInfo{"guid", "model", {}}));
+}
+
+TEST(TalPostInit, RegisterKnobIsRefusedByNonStreamingModules)
+{
+    static constexpr KnobDefinition def{1, "power_limit", KnobType::GPUPower,
+                                        true, ""};
+    KnobMeta meta;
+    meta.definition = &def;
+    meta.identity = "GPU-0";
+    bool applied = false;
+    EXPECT_FALSE(TelemetryAggregator::registerKnob(
+        "/xyz/knob", "xyz.Control.Power", "PowerCap", meta,
+        [&applied](double, KnobDone) { applied = true; },
+        [](std::function<void()> f) { f(); }));
+    EXPECT_FALSE(applied);
+}
+
+TEST(TalPostInit, UnregisterKnobDelegatesToModules)
+{
+    EXPECT_NO_THROW(TelemetryAggregator::unregisterKnob(
+        "/xyz/knob", "xyz.Control.Power", "PowerCap"));
 }
 
 TEST(TalPostInit, RepeatedUnregisterCallsDoNotCrash)

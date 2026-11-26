@@ -74,9 +74,79 @@ struct DefinitionRow
     bool active;
 };
 
+// api: ::nst::KnobType : uint16_t {CPU_POWER = 1, GPU_POWER = 2}; values
+// equal by static_assert in nst_module.cpp. Spelled as the spec and the
+// schema sources spell them (CPUPower, GPUPower).
+enum class KnobType : uint16_t
+{
+    CPUPower = 1,
+    GPUPower = 2
+};
+
+/** A catalog knob row (tal::nst::<schema>::knobs::<name>): the mode
+ *  (one-shot or persistent) is part of the name; only `type` reaches libnst
+ *  (KnobDescriptor.type); `announce` is the module's policy whether the
+ *  knob goes on the wire; `description` is for the D-Bus read-out and the
+ *  documents. */
+struct KnobDefinition
+{
+    uint32_t schemaId = 0;
+    const char* name = "";
+    KnobType type = KnobType::GPUPower;
+    bool announce = false;
+    const char* description = "";
+};
+
 /**
- * The device detail a producer hands to the streaming module (binding
- * design section 3c, D4-14/D4-16/D4-17): what the NST wire manifest
+ * Actuation knobs. A producer registers a writable value
+ * it already exposes (the same setter Redfish uses) as a knob of a device.
+ * The NST module announces it to the controller through the relay and, on a
+ * request, runs the producer's Apply on the producer's own event loop through
+ * the LoopPost the producer supplied (tal_poster.hpp has a ready-made one).
+ * Apply must call done() exactly once, synchronously or later.
+ */
+// Daemon-side outcome; mapped to the wire by nst_knobs::toActuationStatus
+// (api: ::nst::ActuationStatus : uint8_t). Order equals nst_knobs::Status
+// (static_assert in nst_module.cpp).
+enum class KnobStatus
+{
+    Ok = 0,
+    InvalidValue,
+    Failed,
+    Unsupported,
+    InvalidKnob,
+    Timeout
+};
+using KnobDone = std::function<void(KnobStatus)>;
+/** value: requested power limit in watts; the library hands it over as
+ *  float (api: ::nst::PowerKnobCallback watts float), widened to double. */
+using KnobApply = std::function<void(double value, KnobDone done)>;
+using LoopPost = std::function<void(std::function<void()>)>;
+
+struct KnobMeta
+{
+    /** which catalog knob this is: a generated constant,
+     *  tal::nst::<schema>::knobs::<name> (the mode, one-shot or persistent,
+     *  is part of the name). The module announces it over NST only when
+     *  the definition says `announce`; the locator index is omitted
+     *  (spec 1.5 14.6.1: 0xFFFFFFFF) because every device has its own URN. */
+    const KnobDefinition* definition = nullptr;
+    /** the device the knob belongs to (same identity as its telemetry); may
+     *  be empty at declaration (a producer may declare knobs from static
+     *  configuration before the device is discovered): the knob is then HELD
+     * until the first record of its anchor carries the identity. The module
+     * copies the view under its lock. */
+    std::string_view identity;
+    /** the object path whose fed records carry this device's identity
+     *  (contract v3); empty = the knob's own devicePath. A held knob
+     *  binds when a record of that path arrives with an identity, and
+     *  rebinds when that path's identity changes. Copied by the module. */
+    std::string_view anchorPath;
+};
+
+/**
+ * The device detail a producer hands to the streaming module (GPU and
+ * switch from nsmd, CPU from pldmd): what the NST wire manifest
  * carries as DeviceDetail.id, .model_name and .serial_number for the
  * device (section 10 per device type; lib/nst/README.md "Device detail").
  * An overlay: any field may be empty and keeps the module's current value,

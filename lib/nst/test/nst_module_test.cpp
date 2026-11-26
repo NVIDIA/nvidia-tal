@@ -185,6 +185,7 @@ struct FakeNst : ::nst::Nst
     std::atomic<bool> manifestThrows{false};
     std::atomic<bool> addDeviceThrows{false};
     std::atomic<bool> addDeviceNull{false};
+    std::atomic<bool> removeDeviceThrows{false};
     std::atomic<bool> addSensorThrows{false};
     std::atomic<bool> releaseThrows{false};
     std::atomic<bool> statisticsThrow{false};
@@ -314,6 +315,10 @@ struct FakeNst : ::nst::Nst
     }
     void RemoveDevice(::nst::Device*) override
     {
+        if (removeDeviceThrows)
+        {
+            throw std::runtime_error("RemoveDevice refused");
+        }
         ++removedDevices;
     }
     void DispatchManifest() override
@@ -422,7 +427,9 @@ void FakeDevice::SetPowerKnobs(::nst::KnobType type,
     owner.announces.push_back({type, std::move(locators), std::move(callback)});
 }
 
-// --- a fake settings source (the worker's view of Telemetry.Nst) ---
+// --- a fake settings source (the worker's view of the settings objects, the
+// telemetry and actuation object merged as nst_settings::readChain delivers
+// them) ---
 
 using tal::nst_settings::Properties;
 using tal::nst_settings::ReadHandler;
@@ -2166,19 +2173,28 @@ TEST_F(WithSettings, CallbackRunsOnTheLoopThreadNeverOnTheWorker)
     EXPECT_EQ(probed->load(), loop->postedFrom.size());
 }
 
-TEST_F(WithSettings, ActuationEndpointIsTheTelemetryHostAndPortOverTcp)
+TEST_F(WithSettings, ActuationEndpointIsTheActuationObjectDestinationOverTcp)
 {
-    // ActuationEnabled alone turns the channel on; it dials the
-    // telemetry destination over TCP.
+    // The two objects: the actuation channel dials the actuation object's
+    // Address and Port over TCP, whatever the telemetry destination is.
     Properties p = enabledAt("172.31.13.241", 9091);
-    p["ActuationEnabled"] = true;
+    p[tal::nst_settings::kActuationEnabled] = true;
+    p[tal::nst_settings::kActuationAddress] = std::string("172.31.13.1");
+    p[tal::nst_settings::kActuationPort] = uint16_t{9092};
+    p[tal::nst_settings::kActuationTransport] =
+        std::string(tal::nst_settings::kActuationTransportTcp);
     start(p);
     ASSERT_TRUE(waitFor([&] { return m->streaming(); }));
     auto urls = fake.configValues(::nst::ConfigKey::ACTUATION_ENDPOINT_URL);
     ASSERT_EQ(urls.size(), 1u);
-    EXPECT_EQ(std::get<std::string>(urls[0]), "tcp://172.31.13.241:9091");
-    // ActuationEnabled false withdraws the ingress, the stream stays.
-    p["ActuationEnabled"] = false;
+    EXPECT_EQ(std::get<std::string>(urls[0]), "tcp://172.31.13.1:9092");
+    EXPECT_EQ(std::get<std::string>(
+                  fake.configValues(::nst::ConfigKey::ENDPOINT_URL)[0]),
+              "udp://172.31.13.241:9091");
+    // An actuation Transport the producer cannot dial withdraws the channel
+    // and is counted once as a configuration problem; the stream stays.
+    p[tal::nst_settings::kActuationTransport] =
+        std::string("com.nvidia.Telemetry.Nst.Actuation.Transport.QUICStream");
     settings.set(p);
     settings.change();
     ASSERT_TRUE(waitFor([&] { return m->counters().configApplied == 2; }));
@@ -2186,7 +2202,7 @@ TEST_F(WithSettings, ActuationEndpointIsTheTelemetryHostAndPortOverTcp)
     ASSERT_EQ(urls.size(), 2u);
     EXPECT_EQ(std::get<std::string>(urls[1]), "");
     EXPECT_TRUE(m->streaming());
-    EXPECT_EQ(m->counters().failures, 0u);
+    EXPECT_EQ(m->counters().failures, 1u);
 }
 
 // ------------------------------------------------------------ registration
@@ -4731,4 +4747,328 @@ TEST_F(Feed, PostThatThrowsIsCountedAndTheDeviceIsReportedAgain)
     EXPECT_FALSE(sink.events[0].second);
     EXPECT_EQ(sink.events[0].first.sensorIds.size(), 2u);
     EXPECT_EQ(m.counters().readoutPostFailed, 1u);
+}
+
+// --------------------------------------------- catalogue read outcomes
+
+/** Every line the module writes while the guard lives (any thread). */
+using ModuleLog = KnobRefusalLog;
+
+static tal::nst::KnobMeta gpuKnob(std::string_view identity = kGpu0)
+{
+    tal::nst::KnobMeta meta;
+    meta.definition = &tal::nst::gpu::knobs::base_power_limit_oneshot;
+    meta.identity = identity;
+    return meta;
+}
+
+static tal::nst::KnobApply okApply()
+{
+    return
+        [](double, tal::nst::KnobDone done) { done(tal::nst::KnobStatus::Ok); };
+}
+
+static tal::nst::LoopPost inlineLoop()
+{
+    return [](std::function<void()> job) { job(); };
+}
+
+TEST(NstModuleCatalogue, LoaderReturningNullIsMissingAndRefusesTheHeldKnob)
+{
+    // A loader that hands back no database (a corrupt file the library
+    // reads as nothing): the module is inert as for a missing file, the
+    // line names the cause, and a knob declared during the read is refused
+    // for want of a catalogue once the read is over.
+    ModuleLog log;
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    NstModule m(kCatalogue);
+    m.setCatalogueLoaderForTest(
+        [released](const std::filesystem::path&)
+            -> std::shared_ptr<const ::nst::SchemaDatabase> {
+        released.wait();
+        return nullptr;
+    });
+    ASSERT_TRUE(m.namespaceInit("nsmd"));
+    EXPECT_EQ(m.catalogueState(), NstModule::CatalogueState::Loading);
+    EXPECT_TRUE(m.registerKnob("/gpu0", "i", "Cap", gpuKnob(), okApply(),
+                               inlineLoop()));
+    EXPECT_EQ(m.counters().acceptedBeforeCatalogue, 1u);
+    release.set_value();
+    ASSERT_TRUE(waitFor([&] {
+        return m.catalogueState() == NstModule::CatalogueState::Missing;
+    }));
+    EXPECT_TRUE(log.seen("schema database loader returned null"));
+    ASSERT_TRUE(
+        waitFor([&] { return m.counters().knobsRefusedNoCatalogue == 1; }));
+    EXPECT_TRUE(log.seen("knob /gpu0 i Cap refused: no_catalogue"));
+    EXPECT_EQ(m.counters().knobsRegistered, 0u);
+    EXPECT_EQ(m.catalogue(), nullptr);
+}
+
+TEST(NstModuleCatalogue, KnobsDeclaredDuringTheReadAreMappedOnceItIsIn)
+{
+    // While the worker reads the catalog, a knob with an identity is held
+    // like a telemetry registration; a telemetry key declared twice keeps
+    // the later meta; a knob withdrawn before the read ends is never
+    // mapped; the rest is mapped and announced once the catalog is in.
+    FakeNst fake;
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    NstModule m(kCatalogue);
+    m.setLibraryFactoryForTest(fake.factory());
+    m.setCatalogueLoaderForTest([released](const std::filesystem::path& p) {
+        released.wait();
+        return ::nst::SchemaDatabase::Load(p.string());
+    });
+    ASSERT_TRUE(m.namespaceInit("nsmd"));
+    const SensorMeta meta = gpuMeta(m, kGpu0);
+    EXPECT_TRUE(m.registerTelemetry("/gpu0", "i", "Value", meta));
+    EXPECT_TRUE(m.registerTelemetry("/gpu0", "i", "Value", meta));
+    EXPECT_TRUE(m.registerKnob("/gpu0", "i", "Cap", gpuKnob(), okApply(),
+                               inlineLoop()));
+    EXPECT_TRUE(m.registerKnob("/gpu0", "i", "Dropped", gpuKnob(), okApply(),
+                               inlineLoop()));
+    m.unregisterKnob("/gpu0", "i", "Dropped");
+    EXPECT_EQ(m.counters().acceptedBeforeCatalogue, 4u);
+    EXPECT_EQ(m.counters().knobsRegistered, 0u);
+    release.set_value();
+    ASSERT_TRUE(waitFor([&] {
+        return m.catalogueState() == NstModule::CatalogueState::Loaded;
+    }));
+    ASSERT_TRUE(waitFor([&] {
+        return m.counters().registered == 1 && fake.announceCount() == 1;
+    }));
+    EXPECT_EQ(m.size(), 1u);
+    EXPECT_EQ(m.counters().knobsRegistered, 1u);
+    EXPECT_EQ(m.counters().knobsRefused, 0u);
+    EXPECT_TRUE(m.registration({"/gpu0", "i", "Value"}).has_value());
+    m.unregisterKnob("/gpu0", "i", "Cap");
+    ASSERT_TRUE(waitFor([&] { return fake.announceCount() == 2; }));
+}
+
+TEST(NstModuleCatalogue, MissingRevisionSidecarIsTakenAsThisModulesCatalogue)
+{
+    // The database installed without its .revision file beside it: the
+    // module says so once and assumes the revision it was generated from,
+    // so a producer of the same build sees no mismatch.
+    ModuleLog log;
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("nst-module-test-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const auto copy = dir / "copy.schemadb.bin";
+    std::filesystem::copy_file(
+        kCatalogue, copy, std::filesystem::copy_options::overwrite_existing);
+    {
+        NstModule m(copy);
+        ASSERT_TRUE(initLoaded(m, "nsmd"));
+        EXPECT_EQ(m.catalogueState(), NstModule::CatalogueState::Loaded);
+        EXPECT_TRUE(log.seen("no revision file beside " + copy.string()));
+        ASSERT_TRUE(
+            m.registerTelemetry("/gpu0", "i", "Value", gpuMeta(m, kGpu0)));
+        EXPECT_EQ(m.counters().revisionMismatch, 0u);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+TEST(NstModuleRegistration, DefinitionWithoutANameIsResolvedByItsOffset)
+{
+    // A hand-written tal::nst::Definition (schema and offset only) resolves
+    // through the generated rows: an active row maps, a retired one is
+    // deferred, an offset no row has is unmapped.
+    NstModule m(kCatalogue);
+    ASSERT_TRUE(initLoaded(m, "nsmd"));
+    auto meta = gpuMeta(m, kGpu0);
+    const Definition named = meta.definition;
+    meta.definition = Definition{named.schemaId, named.idOffset};
+    EXPECT_TRUE(m.registerTelemetry("/gpu0", "i", "Value", meta));
+    EXPECT_EQ(m.counters().registered, 1u);
+    const auto reg = m.registration({"/gpu0", "i", "Value"});
+    ASSERT_TRUE(reg.has_value());
+    EXPECT_EQ(reg->definition.idOffset, named.idOffset);
+
+    for (const auto& row : tal::nst::rows)
+    {
+        if (!row.active)
+        {
+            meta.definition = Definition{row.definition.schemaId,
+                                         row.definition.idOffset};
+            EXPECT_FALSE(m.registerTelemetry("/gpu0", "i", "Retired", meta));
+            EXPECT_EQ(m.counters().deferred, 1u);
+            break;
+        }
+    }
+    meta.definition = Definition{named.schemaId, 0xFFFE};
+    EXPECT_FALSE(m.registerTelemetry("/gpu0", "i", "Unknown", meta));
+    EXPECT_EQ(m.counters().unmapped, 1u);
+    EXPECT_EQ(m.size(), 1u);
+}
+
+TEST_F(Knobs, HeldKnobDeclaredAgainReplacesTheEarlierDeclaration)
+{
+    // Two anchors held without an identity; the first declared again under
+    // its key replaces the earlier declaration and leaves the other alone.
+    auto held = meta();
+    held.identity = {};
+    EXPECT_TRUE(
+        m.registerKnob("/gpu0", "i", "Cap", held, apply(), inlinePost()));
+    EXPECT_TRUE(
+        m.registerKnob("/gpu1", "i", "Cap", held, apply(), inlinePost()));
+    EXPECT_EQ(m.heldKnobs(), 2u);
+    EXPECT_TRUE(
+        m.registerKnob("/gpu0", "i", "Cap", held, apply(), inlinePost()));
+    EXPECT_EQ(m.heldKnobs(), 2u);
+    EXPECT_EQ(m.counters().knobsHeld, 3u);
+    m.unregisterKnob("/gpu0", "i", "Cap");
+    EXPECT_EQ(m.heldKnobs(), 1u);
+    m.unregisterKnob("/gpu1", "i", "Cap");
+    EXPECT_EQ(m.heldKnobs(), 0u);
+    EXPECT_EQ(m.counters().knobsRefused, 0u);
+}
+
+TEST_F(Knobs, ActuationEndpointTheLibraryRefusesIsCountedAndRetriedLater)
+{
+    ASSERT_TRUE(m.registerKnob("/gpu0", "xyz.Control.Power.Cap", "PowerCap",
+                               meta(), apply(), inlinePost()));
+    ASSERT_TRUE(waitFor([&] { return fake.announceCount() == 1; }));
+    fake.setConfigThrowsOnKey =
+        static_cast<int>(::nst::ConfigKey::ACTUATION_ENDPOINT_URL);
+    m.applyConfig(false, "", "tcp://10.0.0.1:7000");
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 1; }));
+    EXPECT_EQ(m.counters().failures, 1u);
+    EXPECT_TRUE(
+        fake.configValues(::nst::ConfigKey::ACTUATION_ENDPOINT_URL).empty());
+    EXPECT_EQ(fake.announceCount(), 1u); // nothing to announce to
+    ASSERT_TRUE(m.knobCounters().has_value());
+    EXPECT_EQ(m.knobCounters()->announceFailed, 1u);
+    // The previous value is kept, so the same setting applies once the
+    // library takes it.
+    fake.setConfigThrowsOnKey = -1;
+    m.applyConfig(false, "", "tcp://10.0.0.1:7000");
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 2; }));
+    const auto urls =
+        fake.configValues(::nst::ConfigKey::ACTUATION_ENDPOINT_URL);
+    ASSERT_EQ(urls.size(), 1u);
+    EXPECT_EQ(std::get<std::string>(urls[0]), "tcp://10.0.0.1:7000");
+    EXPECT_EQ(fake.announceCount(), 2u);
+    EXPECT_EQ(m.counters().failures, 1u);
+}
+
+TEST(NstModuleState, LibraryWithoutAKnobCoreStillTakesTheActuationEndpoint)
+{
+    // The library refuses one of the create-time settings: the instance
+    // exists but the knob core was never built. A later actuation endpoint
+    // still reaches the library directly.
+    FakeNst fake;
+    fake.setConfigThrowsOnKey =
+        static_cast<int>(::nst::ConfigKey::TELEMETRY_AUTO_SEND);
+    NstModule m(kCatalogue);
+    m.setLibraryFactoryForTest(fake.factory());
+    ASSERT_TRUE(initLoaded(m, "nsmd"));
+    ASSERT_TRUE(waitFor([&] { return m.counters().failures == 1; }));
+    EXPECT_FALSE(m.knobCounters().has_value());
+    EXPECT_TRUE(m.state().libraryReady);
+    fake.setConfigThrowsOnKey = -1;
+    m.applyConfig(false, "", "tcp://10.0.0.1:7000");
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 1; }));
+    const auto urls =
+        fake.configValues(::nst::ConfigKey::ACTUATION_ENDPOINT_URL);
+    ASSERT_EQ(urls.size(), 1u);
+    EXPECT_EQ(std::get<std::string>(urls[0]), "tcp://10.0.0.1:7000");
+    EXPECT_EQ(m.counters().failures, 1u);
+}
+
+TEST_F(SendFailure, PendingValueTheLibraryRefusesResetsTheReadings)
+{
+    // A value that arrives while the worker is still inside AddSensor is
+    // kept for the reading; when the library then refuses it, the failure
+    // is counted like any AddValue failure and the readings are reset.
+    fake.addSensorHangMs = 300;
+    fake.addValueThrows = true;
+    ASSERT_TRUE(m.registerTelemetry("/gpu1", "i", "Value", gpuMeta(m, kGpu1)));
+    tal::TelemetryData d;
+    d.devicePath = "/gpu1";
+    d.interface = "i";
+    d.propName = "Value";
+    d.rc = 0;
+    d.value = 7.0;
+    d.timestamp = 1;
+    std::vector<tal::TelemetryData> batch{d};
+    m.updateAggregateTelemetry(batch);
+    EXPECT_EQ(m.counters().updatesNotReady, 1u);
+    // The failure is counted, then both readings are released by the reset.
+    ASSERT_TRUE(waitFor([&] { return fake.releases >= 2; },
+                        std::chrono::milliseconds(3000)));
+    EXPECT_GE(m.counters().failures, 1u);
+    EXPECT_EQ(m.counters().pendingFlushed, 0u);
+    EXPECT_GE(fake.adds, 1u);
+    EXPECT_EQ(m.counters().valuesAdded, 0u);
+}
+
+TEST_F(SendFailure, RemoveDeviceFailureIsCountedAndTheDeviceIsForgotten)
+{
+    fake.removeDeviceThrows = true;
+    m.unregisterTelemetry("/gpu0", "i", "Value");
+    ASSERT_TRUE(waitFor([&] { return m.counters().devicesRemoved == 1; }));
+    EXPECT_EQ(m.counters().failures, 1u);
+    EXPECT_EQ(fake.removedDevices, 0u);
+    EXPECT_EQ(fake.removes, 1u);
+    EXPECT_EQ(m.counters().libraryRegistered, 0u);
+    EXPECT_TRUE(m.nstDevices().empty());
+}
+
+TEST_F(Feed, DetailReAddTheLibraryRefusesIsCountedAndTheDetailIsKept)
+{
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 1; }));
+    const auto addsBefore = fake.addSensors.load();
+    fake.addSensorThrows = true;
+    m.describeDevice(kGpu0, tal::nst::DeviceInfo{kGpuGuid, "TBD", {}});
+    ASSERT_TRUE(waitFor([&] { return m.counters().failures == 1; }));
+    ASSERT_TRUE(waitFor([&] { return m.counters().detailUpdates == 1; }));
+    EXPECT_EQ(fake.addSensors, addsBefore); // the re-add was refused
+    EXPECT_EQ(fake.acquires, 1u);           // the reading is untouched
+    EXPECT_EQ(m.counters().libraryRegistered, 1u);
+    settle();
+    EXPECT_EQ(readouts(m).at(kGpu0).deviceId, kGpuGuid);
+}
+
+TEST_F(WithSettings, ParticipantSubscriptionClearedAndAPostThatThrowsAreLogged)
+{
+    ModuleLog log;
+    start(enabledAt("127.0.0.1"));
+    ASSERT_TRUE(waitFor([&] { return m->counters().configApplied == 1; }));
+    // A subscriber whose post throws: the replay is not delivered, the
+    // module says so and carries on.
+    std::atomic<unsigned> calls{0};
+    m->onNstParticipantChanged([&](const tal::nst::ParticipantReadout&) {
+        ++calls;
+    }, [](std::function<void()>) { throw std::runtime_error("loop gone"); });
+    EXPECT_TRUE(log.seen("participant read-out not posted"));
+    EXPECT_EQ(calls, 0u);
+    // Cleared with an empty callback; a second clear has nothing to clear.
+    m->onNstParticipantChanged({}, {});
+    EXPECT_TRUE(log.has("participant subscription cleared"));
+    m->onNstParticipantChanged({}, {});
+    EXPECT_TRUE(log.has("participant subscription refused"));
+    EXPECT_EQ(m->counters().callerExceptions, 0u);
+}
+
+TEST_F(Knobs, RefusalInvalidIdentityIsCountedAndLoggedByReason)
+{
+    // UUID-shaped text (36 characters, 32 hex digits) with a hyphen out of
+    // place: taken as a device UUID, so the locator cannot be formed; the
+    // knob core's answer is counted and logged under its reason.
+    KnobRefusalLog log;
+    auto k = meta();
+    k.identity = "c6064bff8abc-438e-9652-08b2d5e993c9-";
+    EXPECT_TRUE(m.registerKnob("/gpu0", "i", "Cap", k, apply(), inlinePost()));
+    ASSERT_TRUE(
+        waitFor([&] { return m.counters().knobsRefusedInvalidIdentity == 1; }));
+    EXPECT_EQ(m.counters().knobsRefused, 1u);
+    EXPECT_EQ(m.statistics().at("nst.knobs_refused.invalid_identity"), 1u);
+    EXPECT_TRUE(log.seen("knob /gpu0 i Cap refused: invalid_identity"));
+    EXPECT_EQ(fake.announceCount(), 0u);
+    m.unregisterKnob("/gpu0", "i", "Cap"); // the key was left unregistered
+    EXPECT_EQ(m.counters().knobsRegistered, 1u);
 }

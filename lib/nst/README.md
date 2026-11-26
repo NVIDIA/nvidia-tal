@@ -136,7 +136,7 @@ thread (`tal_nst.hpp:78-84`).
 | 3. Record path and worker | `nst_module.cpp` `Worker :60-325`, `namespaceInit :348-465`, `mapTelemetryLocked :595-781`, `registerRecordLocked :1083`, `rebindLocked :1099`, `updateRecord :1160-1284`, `workerLoadCatalogue :1533-1714`, `workerRegister :1829` | first sight, rebind, held-while-loading, bounded drop-oldest queue (`kQueueCapacity`), no blocking call on the producer thread; `namespaceInit` returns before the catalog is read |
 | 4. Failure and configuration | `workerDrain :2099`, `workerDispatch :2166`, `resetReadings :2215`, `armLostRetry :2282`, `registerLost :2305`, `workerRecover :2338`, `flushPending :2358`, `isNumericUdpEndpoint :2391`, `workerApplyConfig :2427-2545`, `rearm :2547`, `success :2921`, `failure :2930-2965` | one probe batch while sends fail; 10 failures suspend; 5 s doubling to 300 s; flush before disable or endpoint change; numeric UDP endpoint only |
 | 5. Knobs | `nst_knobs.cpp` `registerKnob :206`, `onRequest :369-510`, `release :512`; `nst_module.cpp` `bindKnobsOnAnchorLocked :1120`, `registerKnob :2664`, `mapKnobLocked :2725`, `workerRegisterKnob :2833` | one request in flight per knob; busy until the setter's Done; generation token defeats a late or repeated Done; the setter runs on the producer's loop, never on the library thread; 10 s wait |
-| 6. The only D-Bus | `lib/nst/nst_settings.{hpp,cpp}`, `workerSettingsRead :2590`, `workerSettingsReply :2611` | one asynchronous `GetAll` and one `PropertiesChanged` match, on the worker's own connection; nothing else: the module serves no object (test `NoDbusReadIsIssuedForAnyDevice`) |
+| 6. The only D-Bus | `lib/nst/nst_settings.{hpp,cpp}`, `workerSettingsRead :2609`, `workerSettingsReply :2630` | one asynchronous `GetAll` chain over the telemetry and actuation settings objects and one `PropertiesChanged` match per object, on the worker's own connection; nothing else: the module serves no object (test `NoDbusReadIsIssuedForAnyDevice`) |
 | 7. Device read-out | `lib/include/nst/types.hpp` (`DeviceReadout`, `KnobReadout`, `DeviceReadoutChanged`), `tal.hpp` (`nstDevices`, `nstDevice`, `onNstDeviceChanged`), `nst_module.cpp` section "device read-out" (`readoutsLocked`, `publishReadouts`, `onNstDeviceChanged`) | the module reports, the producer publishes: snapshot under `mutex_`; one callback per changed device, replay on subscribe, `removed` on the last withdrawal, handed to the producer's `post` outside the lock, never run on the worker |
 
 ### Risk areas to look at
@@ -165,8 +165,8 @@ thread (`tal_nst.hpp:78-84`).
 
 ### Invariant to test
 
-The four test programs hold 188 tests (`nst_knobs_test` 29,
-`nst_settings_test` 12, `nst_module_test` 137, `nst_wire_schema_test`
+The four test programs hold 200 tests (`nst_knobs_test` 29,
+`nst_settings_test` 22, `nst_module_test` 139, `nst_wire_schema_test`
 10); `lib/test/tal_utest` adds the aggregator-level checks. The ones that pin the rules above:
 
 | rule | test (`lib/nst/test/*_test.cpp`) |
@@ -189,7 +189,9 @@ The four test programs hold 188 tests (`nst_knobs_test` 29,
 | endpoint change quiesces, re-points, re-applies transport parameters and announces again | `EndpointChangeRepointsAndAnnouncesAgain` |
 | disable flushes the pending batch | `DisableFlushesThePendingBatch`, `RefusedFlushIsCountedOnceWhenABatchWasPending` |
 | a transport the producer cannot use streams nothing and is counted once | `ATransportTheProducerCannotUseStreamsNothing`, `RepeatedUnusableTransportCountsOneFailure`, `NonUdpTransportAndPortZeroAreReported` |
-| actuation endpoint is the telemetry host and port over TCP | `ActuationEndpointIsTheTelemetryHostAndPortOverTcp`, `ActuationNeedsTheSwitchAndATelemetryDestination`, `ActuationEndpointIsAppliedAndReannounces` |
+| actuation endpoint is the actuation object's host and port over TCP, never the telemetry one in its place | `ActuationEndpointIsTheActuationObjectDestinationOverTcp`, `TwoObjectsComposeBothUrisFromTheirOwnDestinations`, `ActuationDestinationProblemsAreReported`, `ActuationNeedsTheSwitchAndItsOwnDestination`, `InterfaceDefaultsWhenPropertiesAreAbsent`, `ActuationEndpointIsAppliedAndReannounces` |
+| settings: the telemetry then the actuation object, merged; either object absent is an error like any other, nothing is read in its place | `ReadChain.ReadsTheTelemetryThenTheActuationObjectAndMergesThem`, `AnAbsentTelemetryObjectIsAnErrorLikeAnyOther`, `AnErrorOfEitherStepEndsTheChain`, `ObjectAbsentError.NamesTheFourErrorsOfAMissingObjectOrInterface`, `MergeActuation.PrefixesEveryActuationPropertyAndKeepsTelemetry` |
+| settings: the Transport value carries the per-interface prefix; any other prefix is not a transport the producer can use | `TransportName.AcceptsThePerInterfacePrefixesOnly`, `EndpointsFrom.OnlyThePerInterfacePrefixStreams` |
 | settings: read once the library is up, re-read on change, error keeps the configuration and retries | `AreReadOnceTheLibraryIsUpAndApplied`, `ChangeNotificationTriggersANewRead`, `ANewReadReplacesOneInFlight`, `ErrorReplyCountsAndKeepsTheConfiguration`, `ReadFailureCountsAsASettingsFailure`, `MissingOrMistypedPropertiesFallBackToDefaults` |
 | settings bus unavailable: the module runs without settings | `UnavailableBusLeavesTheModuleWithoutSettings` |
 | knob: a request goes through the producer's setter on the producer's loop | `RequestGoesThroughTheProducerSetterAndIsCounted`, `RequestPostsToTheLoopAndNeverAppliesOnTheCaller` |
@@ -288,11 +290,13 @@ probe batch is open at a time until a Dispatch succeeds (`workerDrain
 | a reading the library does not hand back at a reset | left null, counted (`library_registered` decremented); retried by the recovery timer without a suspension | at the current backoff, doubling | `resetReadings :2270-2280`, `armLostRetry :2282`, `registerLost :2305` |
 | the library refuses a registration for good (device bound to another schema, `AddDevice` refused or threw, `AddSensor` threw) | counted once, never retried; a rebind makes a new registration | | `markRefused :2295`, counter `registrations_refused_permanent` |
 | telemetry endpoint not of the form `udp://<digits and dots>:<1..65535>` | rejected, counted `Config`, no endpoint, log `endpoint '...' rejected: only numeric udp://host:port` | | `isNumericUdpEndpoint :2391-2425`, `:2435-2440` |
-| settings `Transport` not UDP, or `Port` 0, with an `Address` set | no telemetry endpoint composed; the problem is counted once until it changes | | `nst_settings.cpp:149-164`, `workerSettingsReply :2631-2635` |
+| settings `Transport` not UDP, or `Port` 0, with an `Address` set | no telemetry endpoint composed; the problem is counted once until it changes | | `endpointsFrom`, `nst_settings.cpp:264-290`, `workerSettingsReply :2648-2656` |
+| actuation object `Transport` not TCP, or `Port` 0, with its `Address` set | no actuation endpoint composed; counted like a telemetry problem (a telemetry problem is reported first) | | `nst_settings.cpp:291-328` |
+| telemetry or actuation object absent, or any other `GetAll` error | counted `Settings`, the current configuration is kept, retry armed; nothing is read in the object's place, the module reports `SettingsNotRead` until the objects are there | | `readChain`, `isObjectAbsentError` |
 | actuation endpoint without the `tcp://` prefix | rejected, counted `Config`, actuation off | | `:2486-2493` |
 | actuation endpoint refused by the library | counted; the previous value is kept so the next read retries | | `:2494-2500` |
 | settings bus unavailable at attach | log `settings bus unavailable`; the module runs without settings; `applyConfig` is the only configuration path | | `:240-250`, test `UnavailableBusLeavesTheModuleWithoutSettings` |
-| settings read cannot be sent, or the reply is an error | counted `Settings`, the current configuration is kept, retry armed | `kSettingsRetry` 5 s (`tal_nst.hpp:291`) | `:2590-2622` |
+| settings read cannot be sent, or the reply is an error | counted `Settings`, the current configuration is kept, retry armed | `kSettingsRetry` 5 s (`tal_nst.hpp:291`) | `:2609-2641` |
 | knob registration refused | counted `knobs_refused` and one `knobs_refused.<reason>`; one warning line per refusal, `knob <path> <interface> <property> refused: <reason>`, written on the worker thread (a producer-thread refusal posts the composed line to it; before `namespaceInit`, with no worker, the caller writes it after the lock); a knob-core refusal also counts `failures` (`Registration`) | reasons `no_apply`, `no_post`, `no_definition`, `no_catalogue`, `schema_unknown`, `identity_collision` (module, producer thread), `invalid_identity`, `locator_taken`, `busy` (knob core `KnobRegistration`, worker) | `registerKnob`, `mapKnobLocked`, `workerLoadCatalogue`, `workerRegisterKnob`, `logKnobRefusalLocked`; `nst_knobs.cpp` `registerKnob` |
 | knob request while a request is in flight | refused with wire status `FAILED`, counted `knobs.refused_busy`, one warning line per refusal | | `nst_knobs.cpp:397-407` |
 | the setter does not call `done()` in time | the controller gets `FAILED` (Timeout maps to FAILED, `toActuationStatus :143`), counted `knobs.timeouts`; the knob stays busy until the real `done()` | `kApplyTimeout` 10 s (`tal_nst.hpp:799`) | `nst_knobs.cpp:470-482`, test `TimeoutKeepsKnobBusyUntilDone` |
@@ -313,7 +317,7 @@ rate-limited.
 |---|---|
 | meson option | `nst` (feature, default `auto`: the module is built when libnst and flatc are found; `enabled` makes their absence a configure error; `disabled` never) (`meson_options.txt:40-45`, `meson.build:19-34`) |
 | compile definition | `ENABLE_NST` is defined for the whole library when the module is in; producers use their own guard |
-| dependencies | libnst (`nst_api.h`, transport, schema database loader), OpenSSL (SHA-256 of the identity), flatc (compiles the catalog to the schema database), sdbusplus and sdeventplus (the settings read on the worker's own connection, the worker loop); no phosphor-dbus-interfaces: the settings interface is addressed by name (`nst_settings.hpp:33-35`) and the module serves no object |
+| dependencies | libnst (`nst_api.h`, transport, schema database loader), OpenSSL (SHA-256 of the identity), flatc (compiles the catalog to the schema database), sdbusplus and sdeventplus (the settings read on the worker's own connection, the worker loop); no phosphor-dbus-interfaces: the settings interfaces are addressed by name (`nst_settings.hpp:40-53`) and the module serves no object |
 | public NST types | `lib/include/nst/types.hpp`, namespace `tal::nst`, installed as `<nst/types.hpp>`: the types the generated header is written in (Definition, SchemaInfo, DefinitionRow, KnobType, KnobDefinition) the parameter types of the NST calls (DeviceInfo, KnobMeta, KnobApply, KnobDone, KnobStatus, LoopPost) and the read-out types (DeviceReadout, KnobReadout, DeviceReadoutChanged, ParticipantReadout, ParticipantState, ParticipantReason, ParticipantChanged); tal.hpp defines no NST type, only the calls |
 | generated at build | `lib/gen/nst/definitions.hpp` (the constants a producer includes as `<nst/definitions.hpp>`, installed to `/usr/include/nst`), `nvidia-5703.schemadb.bin` and its `.revision` sidecar, `sensor-manifest.static.json` (`lib/gen/nst/meson.build`) |
 | schema database path | `-Dnst-catalogue=<path>`, default `/usr/share/nst/schemas/nvidia-5703.schemadb.bin` (`meson_options.txt:46-51`, `NST_CATALOGUE_PATH :66-68`). The worker reads it after `namespaceInit` has returned (`:380-381`, `workerLoadCatalogue :1533`); records and registrations arriving meanwhile are held and mapped once it is in (`:1196-1220`); without it the module is inactive and logs `schema database ... not loaded` (`:1709`) |
@@ -325,27 +329,48 @@ not compiled and every NST call is a no-op.
 
 ## Runtime configuration
 
-The module reads one settings object and nothing else:
-`xyz.openbmc_project.Settings`, path `/xyz/openbmc_project/telemetry/nst`,
-interface `com.nvidia.Telemetry.Nst` (`nst_settings.hpp:33-35`),
-through one asynchronous `Properties.GetAll` and one `PropertiesChanged`
-match that re-reads it (`nst_settings.cpp:27-75`). The first read happens
-once the library is up (`:451`); an error keeps the current configuration
-and retries after 5 s (`kSettingsRetry`, `:2590-2622`). If the bus cannot
-be attached the module runs without settings (`:240-250`).
+The module reads the NST settings objects of the settings service
+`xyz.openbmc_project.Settings` and nothing else (`nst_settings.hpp`):
+
+| object | interface | properties the module reads |
+|---|---|---|
+| `/xyz/openbmc_project/telemetry/nst/telemetry` | `com.nvidia.Telemetry.Nst.Telemetry` | `Enabled`, `Address`, `Port`, `Transport`, `AllowedTransports` |
+| `/xyz/openbmc_project/telemetry/nst/actuation` | `com.nvidia.Telemetry.Nst.Actuation` | `Enabled`, `Address`, `Port`, `Transport`, `AllowedTransports` |
+
+The single object of images built before the split
+(`/xyz/openbmc_project/telemetry/nst`, `com.nvidia.Telemetry.Nst`) is gone
+from phosphor-dbus-interfaces and is not read.
+
+One read is a chain of asynchronous `Properties.GetAll` calls
+(`readChain`, `nst_settings.cpp:191-232`): the telemetry object, then the
+actuation object, merged into one property map in which the actuation
+object's properties carry the `Actuation` prefix (`ActuationEnabled`,
+`ActuationAddress`, `ActuationPort`, `ActuationTransport`;
+`mergeActuation`). An error of either step, the object absent
+(`UnknownObject`, `UnknownInterface`, `UnknownMethod`, `UnknownProperty`;
+`isObjectAbsentError`) as much as the settings service not up, is a
+settings failure: nothing is read in the object's place, the current
+configuration is kept, the module reports `SettingsNotRead` until a read
+succeeds, and the read retries after 5 s (`kSettingsRetry`,
+`:2609-2641`). One `PropertiesChanged` match per object re-reads the
+chain (`nst_settings.cpp:38-58`). The first read happens once the library
+is up; if the bus cannot be attached the module runs without settings
+(`:240-250`).
 
 | property | default | effect |
 |---|---|---|
-| `Enabled` | false | master switch; off means registered but not streaming |
-| `Address`, `Port`, `Transport` | none, 9091, UDP | the telemetry endpoint `udp://Address:Port` (`nst_settings.cpp:141-164`). `Address` must be a numeric IPv4 host: `isNumericUdpEndpoint` (`:2391-2425`) accepts digits and dots only, so a host name is rejected and counted (`:2435-2440`). A `Transport` other than UDP, or `Port` 0, composes no endpoint (`nst_settings.cpp:149-159`) |
-| `ActuationEnabled` | false | opens the actuation channel `tcp://Address:Port` to the same host and port (one endpoint; `nst_settings.cpp:165-172`); the module accepts only the `tcp://` prefix (`:2486-2493`) |
+| telemetry `Enabled` | false | master switch; off means registered but not streaming |
+| telemetry `Address`, `Port`, `Transport` | none, 9091, UDP | the telemetry endpoint `udp://Address:Port` (`nst_settings.cpp:264-290`). `Address` must be a numeric IPv4 host: `isNumericUdpEndpoint` (`:2391-2425`) accepts digits and dots only, so a host name is rejected and counted. A `Transport` other than UDP, or `Port` 0, composes no endpoint. The value carries the per-interface prefix (`com.nvidia.Telemetry.Nst.Telemetry.Transport.UDP`; `transportName`); a value with another prefix is not a transport the producer can use |
+| telemetry `AllowedTransports` | | read (the parser knows the `as` type) and not applied: the UDP-only rule above is the producer's |
+| actuation `Enabled` (`ActuationEnabled`) | false | opens the actuation channel |
+| actuation `Address`, `Port`, `Transport` | none, 9091, TCP | the actuation endpoint `tcp://Address:Port` (`nst_settings.cpp:291-328`); a `Transport` other than TCP, or `Port` 0, composes none; no `Address` means nothing to dial (the telemetry destination is never taken in its place). On the HMC both objects name the gateway's ingress, so the two destinations are equal by construction, not by code. The module accepts only the `tcp://` prefix (`:2486-2493`) |
 
 A property that is absent or of another type takes the default
-(`nst_settings.cpp:129-139`). Changes apply live; the last applied
+(`nst_settings.cpp:248-262`). Changes apply live; the last applied
 configuration is logged as `NST: config applied: enabled ..., active ...,
-endpoint ..., actuation ..., suspended ...` (`:2539-2545`). On the HMC the
-object is written by the Redfish NST resource under the Manager (bmcweb),
-on the BMC by the gateway setup; both are outside this change.
+endpoint ..., actuation ..., suspended ...`. On the HMC the objects are
+written by the Redfish NST resource under the Manager (bmcweb), on the
+BMC by the gateway setup; both are outside this change.
 
 ## Device identity
 
@@ -513,10 +538,10 @@ needed for VR. While the library is inactive a manifest is not sent
 
 ### The module's own D-Bus activity
 
-Exactly one thing: the settings read (`lib/nst/nst_settings.cpp:27-75`),
-one asynchronous `Properties.GetAll` of the NST settings object and one
-`PropertiesChanged` match on it that re-triggers the read, on the worker's
-own connection.
+Exactly one thing: the settings read (`lib/nst/nst_settings.cpp:33-132`),
+one chain of asynchronous `Properties.GetAll` calls over the NST settings
+objects (telemetry, actuation) and one `PropertiesChanged` match per
+object that re-triggers the read, on the worker's own connection.
 
 Nothing else: no D-Bus read for any device, no method call to any other
 service, no other match, no object served (the producer publishes the
@@ -733,7 +758,8 @@ read-out snapshot, replay, coalescing, removal and threading through a
 recording `post`), `lib/test/tal_utest.cpp` (the three read-out calls on
 the aggregator before and after `namespaceInit`),
 `nst_knobs_test` (the knob core driven from a second thread) and
-`nst_settings_test` (the reply parser and the endpoint composition) and
+`nst_settings_test` (the reply parser, the read chain over a scripted
+bus and the endpoint composition) and
 `nst_wire_schema_test` (the wire-schema guard over the real library, see
 "Wire-schema guard"). They load the schema database this build generated. The catalog has its own
 validator (`catalogue/tools/validate.py`). The invariant-to-test table is
@@ -781,7 +807,7 @@ All in `lib/include/tal_nst.hpp`; none is configurable at run time.
 | `kRecoveryInitial`, `kRecoveryMax` | 5000 ms, 300 000 ms (`:287-288`) | recovery timer, doubling (`:2954`, `:2291`) |
 | `kQueueCapacity` | 8192 items (`:289`) | the producer-to-worker value queue, drop-oldest (`:1275-1279`, `:914-918`) |
 | `kLogRateLimit` | 60 000 ms (`:290`) | one failure line per kind per minute (`shouldLog :2967`) |
-| `kSettingsRetry` | 5000 ms (`:291`) | retry of a failed settings read (`:2607`, `:2621`) |
+| `kSettingsRetry` | 5000 ms (`:291`) | retry of a failed settings read (`:2629`, `:2643`) |
 | `kApplyTimeout` | 10 000 ms (`:799`) | the wait for a knob setter's `done()` (`:437`) |
 | `kSlotShift`, `kMaxSensorId`, `kMaxSlot` | 8, 0xFFFF, 0xFF (`:303-306`) | sensor id layout caps (design cap L9), checked before the shift (`:692-732`) |
 

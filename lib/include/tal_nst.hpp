@@ -95,7 +95,8 @@ inline constexpr uint32_t kLocatorIndexOmitted = 0xFFFFFFFFu;
  *    D-Bus or a file.
  *  - the module's worker thread owns the libnst instance and every call on
  *    it (AddDevice, AddSensor, AcquireReading, AddValue, Dispatch,
- *    DispatchManifest, SetConfig), the settings watch (Telemetry.Nst
+ *    DispatchManifest, SetConfig), the settings watch (the Telemetry.Nst
+ *    telemetry and actuation objects, or the deprecated single object,
  *    through a nst_settings::Source, the module's own bus connection in
  *    production) and the timers. A blocking send therefore never stalls a
  *    producer (requirement LC-1 / isolation contract), and the library sees

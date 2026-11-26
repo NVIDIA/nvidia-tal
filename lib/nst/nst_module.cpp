@@ -2642,9 +2642,9 @@ void NstModule::workerSettingsReply(const nst_settings::Properties& props,
         return;
     }
     settingsRead_ = true;
-    // Typed properties (Address, Port, Transport, ActuationEnabled)
-    // composed into the two libnst URIs; a destination the producer cannot
-    // use streams nothing and is counted.
+    // Typed properties of the telemetry and actuation objects (merged by
+    // the source) composed into the two libnst URIs; a destination the producer
+    // cannot use streams nothing and is counted.
     const auto endpoints = nst_settings::endpointsFrom(props);
     // N7: a problem is counted (and logged) when it appears or changes, not
     // on every re-read of the same unusable configuration (each

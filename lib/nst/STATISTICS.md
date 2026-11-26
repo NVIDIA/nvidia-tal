@@ -44,7 +44,9 @@ any thread. Three sources, three prefixes:
 | `nst.library_registered` | sensors with a live library reading | module `Counters::libraryRegistered` |
 | `nst.failures` | library/settings failures of all kinds | module `Counters::failures` |
 | `nst.config_applied` | settings applied on the worker | module `Counters::configApplied` |
-| `nst.devices.updates` | D-Bus device read-out refreshed (`refreshDeviceObjects`, after every manifest-changing event: device or sensor registered or removed, detail changed, knob announced) | module `Counters::deviceObjectUpdates` |
+| `nst.readout_updates` | device read-out recomputed on the worker (`publishReadouts`, after every manifest-changing event: device or sensor registered or removed, detail changed, knob announced or withdrawn, catalog loaded); the module serves no D-Bus object, the producer publishes the read-out it is handed | module `Counters::readoutUpdates` |
+| `nst.readout_callbacks` | read-out change callbacks handed to the subscriber's `post` (`onNstDeviceChanged`): one per changed device, the replay on subscribe included | module `Counters::readoutCallbacks` |
+| `nst.readout_post_failed` | the subscriber's `post` threw; the device is reported again at the next change | module `Counters::readoutPostFailed` |
 | `nst.knobs_registered` | knob registrations accepted | module `Counters::knobsRegistered` |
 | `nst.knobs_refused` | knob registrations refused, every reason (the sum of the nine `nst.knobs_refused.<reason>` below; kept for consumers of the old name) | module `Counters::knobsRefused` |
 | `nst.knobs_refused.no_apply` | `registerKnob` with an empty `apply` | module `Counters::knobsRefusedNoApply` |

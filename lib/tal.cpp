@@ -204,6 +204,57 @@ void TelemetryAggregator::unregisterKnob(const std::string& devicePath,
     });
 }
 
+// tal::nst spelled out: at file scope, with libnst's ::nst also visible
+// through tal_nst.hpp, a bare nst:: in a return type would be ambiguous.
+std::vector<tal::nst::DeviceReadout> TelemetryAggregator::nstDevices() noexcept
+{
+    if (!talInit)
+    {
+        return {};
+    }
+    // Only the NST module reports devices; the others keep the empty
+    // default, so the concatenation is that module's snapshot.
+    std::vector<tal::nst::DeviceReadout> out;
+    forEachModule("nstDevices", "", [&](TelemetryHandler& m) {
+        auto devices = m.nstDevices();
+        out.insert(out.end(), std::make_move_iterator(devices.begin()),
+                   std::make_move_iterator(devices.end()));
+    });
+    return out;
+}
+
+std::optional<tal::nst::DeviceReadout>
+    TelemetryAggregator::nstDevice(std::string_view identity) noexcept
+{
+    if (!talInit)
+    {
+        return std::nullopt;
+    }
+    std::optional<tal::nst::DeviceReadout> out;
+    const std::string device(identity); // for the failure log only
+    forEachModule("nstDevice", device, [&](TelemetryHandler& m) {
+        if (!out)
+        {
+            out = m.nstDevice(identity);
+        }
+    });
+    return out;
+}
+
+void TelemetryAggregator::onNstDeviceChanged(tal::nst::DeviceReadoutChanged cb,
+                                             tal::nst::LoopPost post) noexcept
+{
+    if (!talInit)
+    {
+        // The modules exist only after namespaceInit; nothing to hold the
+        // subscription. Same answer as registerKnob before init.
+        lg2::error("namespaceInit for tal is not invoked");
+        return;
+    }
+    forEachModule("onNstDeviceChanged", "",
+                  [&](TelemetryHandler& m) { m.onNstDeviceChanged(cb, post); });
+}
+
 std::vector<nv::shmem::SensorValue>
     TelemetryAggregator::getAllMrds(const std::string& mrdNamespace)
 {

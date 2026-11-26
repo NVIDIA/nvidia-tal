@@ -35,12 +35,10 @@ if nst_enabled
         '../nst/nst_knobs.cpp',
         '../nst/nst_settings.cpp',
         '../nst/nst_module.cpp',
-        '../nst/nst_device_objects.cpp',
     ]
     stub_sources += nv_tal_gen
     tal_test_deps += [
         nst_dep,
-        pdi_dep,
         nlohmann_json_dep,
         openssl_dep,
         sdbusplus_dep,

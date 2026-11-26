@@ -15,7 +15,10 @@ if not get_option('smbus-telemetry-target').disabled()
 endif
 
 # NST streaming module: identity, knob core and the module itself; the
-# catalog is libnst's schema database (lib/gen/nst). libnst supplies nst_api.h and the transport. nst_dep and
+# catalog is libnst's schema database (lib/gen/nst). libnst supplies
+# nst_api.h and the transport; sdbusplus and sdeventplus serve the one
+# settings read (no phosphor-dbus-interfaces: the module serves no object,
+# the producer publishes the read-out). nst_dep and
 # nst_enabled come from the top-level meson.build: the module is built only
 # when libnst was found (always for -Dnst=enabled, if present for auto).
 if nst_enabled
@@ -32,14 +35,11 @@ if nst_enabled
         'nst/nst_knobs.cpp',
         'nst/nst_settings.cpp',
         'nst/nst_module.cpp',
-        'nst/nst_device_objects.cpp',
     ]
     sdbusplus_dep = dependency('sdbusplus')
     sdeventplus_dep = dependency('sdeventplus')
-    pdi_dep = dependency('phosphor-dbus-interfaces')
     nv_tal_deps += [
         nst_dep,
-        pdi_dep,
         nlohmann_json_dep,
         openssl_dep,
         phosphor_logging_lib_dep,

@@ -172,6 +172,46 @@ class TelemetryAggregator
                                const std::string& interface,
                                const std::string& propName) noexcept;
 
+    /**
+     * @brief The device read-out: every device the NST
+     * module has a registration for, with its URN, detail as sent, sensor
+     * ids and announced knobs (tal::nst::DeviceReadout; its deviceId, schemaId,
+     * deviceUuidv8, sensorIds and knobs are the properties of
+     * com.nvidia.Telemetry.Nst.Device, serialNumber and
+     * catalogueRevision stay in the library). The producer publishes the
+     * object on its own D-Bus service, on the device's inventory object
+     * when it has one; the module serves nothing on D-Bus.
+     *
+     * A snapshot copied under the module's lock; callable from any thread;
+     * empty before namespaceInit or without the NST module. Never throws.
+     */
+    static std::vector<tal::nst::DeviceReadout> nstDevices() noexcept;
+    /**
+     * @brief One device of nstDevices(), by the identity text the producer
+     * put on its records; nullopt when the module holds no registration
+     * for it. Any thread. Never throws.
+     */
+    static std::optional<tal::nst::DeviceReadout>
+        nstDevice(std::string_view identity) noexcept;
+    /**
+     * @brief Subscribe to read-out changes. One subscriber per process: a
+     * second call replaces the first (logged once). `cb` runs on the
+     * producer's loop through `post` (tal_poster.hpp has a ready-made one),
+     * never under a module lock and never on the module's worker thread.
+     * Changes are coalesced per device: a device appearing, or its
+     * registrations or detail changing, yields one callback carrying the
+     * complete lists; `removed` is true when its last registration is
+     * withdrawn. Every current device is replayed to the new subscriber
+     * (as `removed == false`) before any later change. Call after
+     * namespaceInit; a call before it is logged and dropped. Never throws.
+     *
+     * @param cb - the callback (tal::nst::DeviceReadoutChanged)
+     * @param post - hop onto the producer's loop; every callback runs
+     * through it
+     */
+    static void onNstDeviceChanged(tal::nst::DeviceReadoutChanged cb,
+                                   tal::nst::LoopPost post) noexcept;
+
     // Method to get all MRDs
     /**
      * @brief This API returns all metric report definitions for a shared mem

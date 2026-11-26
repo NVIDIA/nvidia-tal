@@ -121,6 +121,19 @@ static void feed(NstModule& m, tal::TelemetryData d)
     m.updateAggregateTelemetry(batch);
 }
 
+/** The read-out keyed by identity, as the producer publishes it;
+ *  the tests below check what the module reports per device. */
+static std::map<std::string, tal::nst::DeviceReadout>
+    readouts(const NstModule& m)
+{
+    std::map<std::string, tal::nst::DeviceReadout> out;
+    for (auto& r : m.nstDevices())
+    {
+        out.emplace(r.identity, std::move(r));
+    }
+    return out;
+}
+
 // --- a fake library for the send-failure paths (no socket, no transport) ---
 
 struct FakeNst;
@@ -931,8 +944,18 @@ TEST(NstModule, StatisticsSnapshotNamesEveryCounter)
         ASSERT_TRUE(stats.count(name)) << name;
         EXPECT_EQ(stats.at(name), 0u) << name;
     }
+    // device read-out: readout_updates moves at the catalog load
+    for (const char* name : {"nst.readout_updates", "nst.readout_callbacks",
+                             "nst.readout_post_failed"})
+    {
+        ASSERT_TRUE(stats.count(name)) << name;
+    }
+    EXPECT_EQ(stats.at("nst.readout_callbacks"), 0u); // no subscriber
+    EXPECT_EQ(stats.at("nst.readout_post_failed"), 0u);
+    // the module-served objects are gone with their counter
+    EXPECT_EQ(stats.count("nst.devices.updates"), 0u);
     // Every Counters field has an entry, all under the nst. prefix.
-    EXPECT_GE(stats.size(), 37u);
+    EXPECT_GE(stats.size(), 40u);
     for (const auto& [name, value] : stats)
     {
         EXPECT_EQ(name.rfind("nst.", 0), 0u) << name;
@@ -1509,7 +1532,7 @@ TEST_F(WithSettings, RepeatedUnusableTransportCountsOneFailure)
     // is one failure, not one per read; another reason counts again.
     Properties p = enabledAt("172.31.13.241");
     p["Transport"] =
-        std::string("xyz.openbmc_project.Telemetry.Nst.Transport.QUICStream");
+        std::string("com.nvidia.Telemetry.Nst.Transport.QUICStream");
     start(p);
     ASSERT_TRUE(waitFor([&] { return m->counters().configApplied == 1; }));
     EXPECT_EQ(m->counters().failures, 1u);
@@ -1994,9 +2017,9 @@ TEST_F(Knobs, ReRegisterUnderAnotherIdentityUnannouncesTheOldDevice)
     ASSERT_TRUE(waitFor([&] { return fake.announceCount() >= 3; }));
     // old device announced empty, new device announced with the knob
     EXPECT_EQ(fake.lastAnnounce().locators.size(), 1u);
-    const auto views = m.deviceViews();
+    const auto views = readouts(m);
     ASSERT_EQ(views.size(), 1u);
-    EXPECT_EQ(views.begin()->second.hardwareUuid, kGpu1);
+    EXPECT_EQ(views.begin()->second.deviceId, kGpu1);
     EXPECT_EQ(views.begin()->second.knobs.size(), 1u);
 }
 
@@ -2019,14 +2042,13 @@ TEST_F(Knobs, UnannouncedCatalogueKnobIsRegisteredButNotOffered)
         m.registerKnob("/gpu0", "i", "Base", meta(), apply(), inlinePost()));
     ASSERT_TRUE(waitFor([&] { return fake.announceCount() == 1; }));
     EXPECT_EQ(fake.lastAnnounce().locators.size(), 1u);
-    const auto views = m.deviceViews();
+    const auto views = readouts(m);
     ASSERT_EQ(views.size(), 1u);
     const auto& v = views.begin()->second;
     EXPECT_EQ(v.schemaId, tal::nst::gpu::schema_id);
     ASSERT_EQ(v.knobs.size(), 1u);
-    EXPECT_EQ(std::get<0>(v.knobs[0]), "GPUPower");
-    EXPECT_EQ(std::get<1>(v.knobs[0]), tal::kLocatorIndexOmitted);
-    EXPECT_EQ(std::get<2>(v.knobs[0]), "base_power_limit_oneshot");
+    EXPECT_EQ(v.knobs[0].type, "GPUPower");
+    EXPECT_EQ(v.knobs[0].locatorIndex, tal::kLocatorIndexOmitted);
 }
 
 // ------------------------------------------------- detail, identity, readouts
@@ -2625,9 +2647,9 @@ TEST_F(Feed, IdentityChangeRebindsKeyAndRemovesTheEmptiedDevice)
     EXPECT_EQ(fake.removedDevices, 1u);
     EXPECT_EQ(fake.removes, 2u);
     ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 2; }));
-    const auto views = m.deviceViews();
+    const auto views = readouts(m);
     ASSERT_EQ(views.size(), 1u);
-    EXPECT_EQ(views.begin()->second.hardwareUuid, kGpu1);
+    EXPECT_EQ(views.begin()->second.deviceId, kGpu1);
     EXPECT_EQ(views.begin()->second.sensorIds.size(), 2u);
 }
 
@@ -2690,10 +2712,10 @@ TEST_F(Feed, HeldKnobBindsOnFirstRecordOfItsAnchor)
     ASSERT_EQ(a.locators.size(), 1u);
     EXPECT_EQ(a.locators[0].index, tal::kLocatorIndexOmitted);
     EXPECT_EQ(a.locators[0].uuid[0], 0xc6); // kGpu0 as RFC 4122 bytes
-    const auto views = m.deviceViews();
+    const auto views = readouts(m);
     ASSERT_EQ(views.size(), 1u);
     EXPECT_EQ(views.begin()->second.knobs.size(), 1u);
-    EXPECT_EQ(views.begin()->second.hardwareUuid, kGpu0);
+    EXPECT_EQ(views.begin()->second.deviceId, kGpu0);
 }
 
 TEST_F(Feed, HeldKnobOnAnotherPathBindsThroughAnchorPath)
@@ -2721,19 +2743,19 @@ TEST_F(Feed, HeldKnobOnAnotherPathBindsThroughAnchorPath)
     ASSERT_TRUE(waitFor([&] { return fake.announceCount() >= 3; }));
     ASSERT_TRUE(waitFor([&] { return m.counters().rebinds == 1; }));
     ASSERT_TRUE(waitFor([&] {
-        const auto views = m.deviceViews();
+        const auto views = readouts(m);
         for (const auto& [uuid, v] : views)
         {
-            if (v.hardwareUuid == kGpu1 && v.knobs.size() == 1)
+            if (v.deviceId == kGpu1 && v.knobs.size() == 1)
             {
                 return true;
             }
         }
         return false;
     }));
-    for (const auto& [uuid, v] : m.deviceViews())
+    for (const auto& [uuid, v] : readouts(m))
     {
-        if (v.hardwareUuid == kGpu0)
+        if (v.deviceId == kGpu0)
         {
             EXPECT_TRUE(v.knobs.empty());
         }
@@ -2756,7 +2778,7 @@ TEST_F(Feed, HeldKnobNeverAnchoredIsCountedNotAnnounced)
     EXPECT_EQ(m.counters().knobsHeld, 1u);
     EXPECT_EQ(m.counters().knobsRegistered, 0u);
     EXPECT_EQ(m.heldKnobs(), 1u);
-    EXPECT_TRUE(m.deviceViews().begin()->second.knobs.empty());
+    EXPECT_TRUE(readouts(m).begin()->second.knobs.empty());
     EXPECT_EQ(m.statistics().at("nst.knobs_held"), 1u);
     m.unregisterKnob("/control/GPU_0/Base", "xyz.Control.Power.Cap",
                      "PowerCap");
@@ -2843,7 +2865,7 @@ TEST_F(Feed, UnregisterThenFirstSightOfTheSameKeyKeepsOneWireIdentity)
     EXPECT_EQ(c.devices, 2u); // removed and added again
     EXPECT_EQ(c.libraryRegistered, 1u);
     EXPECT_EQ(fake.acquires, 2u);
-    const auto views = m.deviceViews();
+    const auto views = readouts(m);
     ASSERT_EQ(views.size(), 1u);
     EXPECT_EQ(views.begin()->second.sensorIds.size(), 1u);
 }
@@ -2864,7 +2886,7 @@ TEST_F(Feed, LastRegistrationOfADeviceRemovesIt)
     ASSERT_TRUE(waitFor([&] { return m.counters().devicesRemoved == 1; }));
     EXPECT_EQ(fake.removedDevices, 1u);
     EXPECT_EQ(fake.removes, 2u);
-    EXPECT_TRUE(m.deviceViews().empty());
+    EXPECT_TRUE(readouts(m).empty());
     EXPECT_EQ(m.statistics().at("nst.devices_removed"), 1u);
 }
 
@@ -2993,7 +3015,7 @@ TEST_F(Feed, DescribeBeforeFirstBindMakesTheFirstManifestCarryTheDetail)
     EXPECT_EQ(fake.addSensors, 1u); // in the manifest at bind: no re-add
     EXPECT_EQ(m.counters().devicesDescribed, 1u);
     EXPECT_EQ(m.counters().detailUpdates, 0u);
-    EXPECT_EQ(m.deviceViews().begin()->second.hardwareUuid, kGpuGuid);
+    EXPECT_EQ(readouts(m).begin()->second.deviceId, kGpuGuid);
     EXPECT_EQ(m.statistics().at("nst.devices_described"), 1u);
 }
 
@@ -3025,7 +3047,7 @@ TEST_F(Feed, DescribeAfterBindReAddsTheSensorsOnceAndSendsOneManifest)
     std::this_thread::sleep_for(NstModule::kManifestDebounce +
                                 std::chrono::milliseconds(200));
     EXPECT_EQ(fake.manifests, manifestsBefore + 1);
-    EXPECT_EQ(m.deviceViews().begin()->second.hardwareUuid, kGpuGuid);
+    EXPECT_EQ(readouts(m).begin()->second.deviceId, kGpuGuid);
 }
 
 TEST_F(Feed, DescribeWithEmptyFieldsKeepsTheCurrentValues)
@@ -3061,9 +3083,9 @@ TEST_F(Feed, DescribeWithEmptyFieldsKeepsTheCurrentValues)
     settle();
     EXPECT_EQ(m.counters().identityRefused, 1u);
     EXPECT_EQ(m.counters().devicesDescribed, 5u);
-    const auto views = m.deviceViews();
+    const auto views = readouts(m);
     ASSERT_EQ(views.size(), 1u);
-    EXPECT_EQ(views.begin()->second.hardwareUuid, kModule0);
+    EXPECT_EQ(views.begin()->second.deviceId, kModule0);
     EXPECT_EQ(views.begin()->second.serialNumber, kModuleSerial);
 }
 
@@ -3083,9 +3105,9 @@ TEST_F(Feed, GpuSerialHandedOverIsNotSent)
     m.describeDevice(kGpu0, tal::nst::DeviceInfo{{}, {}, "1641026000247"});
     settle();
     EXPECT_EQ(m.counters().detailUpdates, 0u);
-    const auto views = m.deviceViews();
+    const auto views = readouts(m);
     ASSERT_EQ(views.size(), 1u);
-    EXPECT_EQ(views.begin()->second.hardwareUuid, kGpuGuid);
+    EXPECT_EQ(views.begin()->second.deviceId, kGpuGuid);
     EXPECT_TRUE(views.begin()->second.serialNumber.empty());
 }
 
@@ -3109,7 +3131,7 @@ TEST_F(Feed, UndescribedDevicesKeepTheFallbackDetail)
     EXPECT_EQ(d->model_name, "processor_module");
     EXPECT_EQ(d->id, kModule0);
     EXPECT_TRUE(d->serial_number.empty());
-    const auto views = m.deviceViews();
+    const auto views = readouts(m);
     ASSERT_EQ(views.size(), 3u);
     for (const auto& [path, view] : views)
     {
@@ -3159,9 +3181,9 @@ TEST_F(Feed, CpuDescribedByTheProducerCarriesIdSerialAndModel)
     EXPECT_TRUE(d->manufacturer.empty());
     EXPECT_TRUE(d->model_version.empty());
     EXPECT_TRUE(d->hw_revision.empty());
-    const auto views = m.deviceViews();
+    const auto views = readouts(m);
     ASSERT_EQ(views.size(), 1u);
-    EXPECT_EQ(views.begin()->second.hardwareUuid, kCpuSerial);
+    EXPECT_EQ(views.begin()->second.deviceId, kCpuSerial);
     EXPECT_EQ(views.begin()->second.serialNumber, kCpuSerial);
     EXPECT_EQ(m.counters().devicesDescribed, 1u);
     // The second sensor of the device is added with the described detail.
@@ -3201,7 +3223,7 @@ TEST(NstModuleDetail, CpuDetailSurvivesTheDeviceAcrossARebuild)
     EXPECT_EQ(fake.lastDetail()->serial_number, Feed::kCpuSerial);
     EXPECT_EQ(fake.lastDetail()->model_name, "Vera");
     EXPECT_EQ(fake.lastDetail()->type, "CPU");
-    EXPECT_EQ(m.deviceViews().begin()->second.hardwareUuid, Feed::kCpuSerial);
+    EXPECT_EQ(readouts(m).begin()->second.deviceId, Feed::kCpuSerial);
     EXPECT_EQ(m.counters().devicesDescribed, 1u);
     EXPECT_EQ(m.counters().detailUpdates, 0u); // never re-announced
 }
@@ -3249,11 +3271,11 @@ TEST(ProducerCost, BatchTimesAreCountedPerCall) // not Feed: TEST_F suite
 
 TEST(NstModuleDetail, NoDbusReadIsIssuedForAnyDevice)
 {
-    // D4-17: the module opens one connection of its own for the settings
-    // (the only source it takes) and the served read-out; no device detail
-    // is read from D-Bus. The settings source is the only place the module
-    // accepts a bus opener, so a counting opener sees every connection the
-    // module asks for; the read-out objects open theirs directly.
+    // The module opens one connection of its own, for the settings
+    // (the only source it takes); no device detail is read from D-Bus and
+    // nothing is served (the producer publishes the read-out). The
+    // settings source is the only place the module accepts a bus opener,
+    // so a counting opener sees every connection the module asks for.
     static_assert(
         std::is_constructible_v<NstModule, std::filesystem::path,
                                 std::unique_ptr<tal::nst_settings::Source>>);
@@ -3293,10 +3315,10 @@ TEST(NstModuleDetail, NoDbusReadIsIssuedForAnyDevice)
     EXPECT_EQ(stats.count("nst.detail_unresolved"), 0u);
     EXPECT_EQ(m.counters().detailUpdates, 0u);
     // Every device at its fallback detail: identity as id, no serial.
-    for (const auto& [path, view] : m.deviceViews())
+    for (const auto& [path, view] : readouts(m))
     {
         EXPECT_TRUE(view.serialNumber.empty()) << path;
-        EXPECT_FALSE(view.hardwareUuid.empty()) << path;
+        EXPECT_FALSE(view.deviceId.empty()) << path;
     }
 }
 
@@ -3540,7 +3562,7 @@ TEST(Adversarial, ProducerIsNeverBlockedOrThrownAtByALibraryThatMisbehaves)
                   stats.at("nst.duplicate_identity") +
                   stats.at("nst.unmapped") + stats.at("nst.identity_refused"),
               producer.fed.load());
-    EXPECT_FALSE(m.deviceViews().empty());
+    EXPECT_FALSE(readouts(m).empty());
     // The hang modes are off: the destructor's join completes below.
 }
 
@@ -3801,4 +3823,295 @@ TEST_F(Knobs, RefusalBusyIsCountedAndLoggedByReason)
               std::future_status::ready);
     EXPECT_EQ(request.get(), ::nst::ActuationStatus::OK);
     EXPECT_EQ(fake.announceCount(), 1u); // nothing re-announced
+}
+
+// -------------------------------------------------- device read-out
+
+/** The producer's loop poster as a test double. The module hands each
+ *  change callback to post() on its worker thread; the test thread runs the
+ *  queued jobs with run(), standing in for the producer's loop. Records
+ *  which thread called post() and which thread ran the callback. */
+struct ReadoutSink
+{
+    std::mutex mutex;
+    std::deque<std::function<void()>> jobs;
+    std::set<std::thread::id> postThreads;
+    std::atomic<unsigned> posts{0};
+    std::atomic<bool> postThrows{false};
+    // written by the callback, read by the test thread: both run on it
+    std::vector<std::pair<tal::nst::DeviceReadout, bool>> events;
+    std::thread::id callbackThread;
+
+    /** `probe` non-null: post() takes the module's lock through
+     *  statistics() first, so a post made under mutex_ would deadlock and
+     *  the test would time out instead of passing. */
+    tal::nst::LoopPost post(NstModule* probe = nullptr)
+    {
+        return [this, probe](std::function<void()> job) {
+            if (probe != nullptr)
+            {
+                (void)probe->statistics();
+            }
+            if (postThrows)
+            {
+                throw std::runtime_error("producer loop gone");
+            }
+            std::lock_guard<std::mutex> lock(mutex);
+            postThreads.insert(std::this_thread::get_id());
+            jobs.push_back(std::move(job));
+            ++posts;
+        };
+    }
+    tal::nst::DeviceReadoutChanged callback()
+    {
+        return [this](const tal::nst::DeviceReadout& readout, bool removed) {
+            callbackThread = std::this_thread::get_id();
+            events.emplace_back(readout, removed);
+        };
+    }
+    /** Test thread: run every job posted so far; returns how many. */
+    size_t run()
+    {
+        std::deque<std::function<void()>> pending;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            pending.swap(jobs);
+        }
+        for (auto& job : pending)
+        {
+            job();
+        }
+        return pending.size();
+    }
+    std::set<std::thread::id> threadsThatPosted()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return postThreads;
+    }
+};
+
+static const std::chrono::milliseconds kReadoutSettle =
+    NstModule::kManifestDebounce + std::chrono::milliseconds(300);
+
+TEST_F(Feed, ReadoutSnapshotListsTheDeviceWithItsSensorsKnobsAndDetail)
+{
+    m.describeDevice(kGpu0, tal::nst::DeviceInfo{kGpuGuid, "TBD", {}});
+    feed(m, record("/gpu0/power", power, kGpu0, 300.0));
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    ASSERT_TRUE(m.registerKnob(
+        "/gpu0", "xyz.Control.Power.Cap", "PowerCap", Knobs::meta(),
+        [](double, tal::nst::KnobDone done) { done(tal::nst::KnobStatus::Ok); },
+        Knobs::inlinePost()));
+    ASSERT_TRUE(waitFor([&] {
+        return m.counters().libraryRegistered == 2 && fake.announceCount() == 1;
+    }));
+    const auto devices = m.nstDevices();
+    ASSERT_EQ(devices.size(), 1u);
+    const tal::nst::DeviceReadout& d = devices[0];
+    EXPECT_EQ(d.identity, kGpu0);
+    EXPECT_EQ(d.schemaId, tal::nst::gpu::schema_id);
+    EXPECT_EQ(d.deviceUuidv8,
+              NstModule::urnUuidString(tal::nst::gpu::schema_id,
+                                       nst_identity::deviceIdFromUuid(kGpu0)));
+    EXPECT_EQ(d.deviceId, kGpuGuid); // DeviceDetail.id: the Redfish join key
+    EXPECT_TRUE(d.serialNumber.empty()); // a GPU sends no serial
+    EXPECT_EQ(d.catalogueRevision, tal::nst::catalogue_revision);
+    // every registered sensor, sorted; slot 0, so the id is the offset
+    std::vector<int32_t> expected{static_cast<int32_t>(temp->idOffset),
+                                  static_cast<int32_t>(power->idOffset)};
+    std::sort(expected.begin(), expected.end());
+    EXPECT_EQ(d.sensorIds, expected);
+    ASSERT_EQ(d.knobs.size(), 1u);
+    EXPECT_EQ(d.knobs[0].type, "GPUPower");
+    EXPECT_EQ(d.knobs[0].locatorIndex, tal::kLocatorIndexOmitted);
+    // by identity, the producer's own key
+    const auto one = m.nstDevice(kGpu0);
+    ASSERT_TRUE(one.has_value());
+    EXPECT_EQ(*one, d);
+    EXPECT_FALSE(m.nstDevice(kGpu1).has_value());
+    EXPECT_FALSE(m.nstDevice("").has_value());
+}
+
+TEST_F(Feed, SubscribeReplaysEveryCurrentDevice)
+{
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    feed(m, record("/gpu1/temp", temp, kGpu1, 41.0));
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 2; }));
+    ReadoutSink sink;
+    m.onNstDeviceChanged(sink.callback(), sink.post());
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 2; }));
+    std::this_thread::sleep_for(kReadoutSettle);
+    EXPECT_EQ(sink.posts, 2u); // the manifest refresh adds nothing: unchanged
+    EXPECT_EQ(sink.run(), 2u);
+    ASSERT_EQ(sink.events.size(), 2u);
+    std::set<std::string> identities;
+    for (const auto& [readout, removed] : sink.events)
+    {
+        EXPECT_FALSE(removed);
+        EXPECT_EQ(readout.sensorIds.size(), 1u);
+        EXPECT_EQ(readout.schemaId, tal::nst::gpu::schema_id);
+        identities.insert(readout.identity);
+    }
+    EXPECT_EQ(identities, (std::set<std::string>{kGpu0, kGpu1}));
+    EXPECT_EQ(m.statistics().at("nst.readout_callbacks"), 2u);
+    EXPECT_EQ(m.statistics().at("nst.readout_post_failed"), 0u);
+}
+
+TEST_F(Feed, DeviceAppearingYieldsOneCallbackWithCompleteLists)
+{
+    ReadoutSink sink;
+    m.onNstDeviceChanged(sink.callback(), sink.post());
+    settle();
+    EXPECT_EQ(sink.posts, 0u); // nothing to replay
+    std::vector<tal::TelemetryData> batch{
+        record("/gpu0/temp", temp, kGpu0, 40.0),
+        record("/gpu0/power", power, kGpu0, 300.0)};
+    m.updateAggregateTelemetry(batch);
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 1; }));
+    std::this_thread::sleep_for(kReadoutSettle);
+    EXPECT_EQ(sink.posts, 1u); // one per device, not one per sensor
+    ASSERT_EQ(sink.run(), 1u);
+    ASSERT_EQ(sink.events.size(), 1u);
+    EXPECT_FALSE(sink.events[0].second);
+    EXPECT_EQ(sink.events[0].first.identity, kGpu0);
+    EXPECT_EQ(sink.events[0].first.sensorIds.size(), 2u);
+    // a change of the registrations: one more callback, the new full list
+    m.unregisterTelemetry("/gpu0/temp", kSensorIface, "Value");
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 2; }));
+    ASSERT_EQ(sink.run(), 1u);
+    ASSERT_EQ(sink.events.size(), 2u);
+    EXPECT_FALSE(sink.events[1].second);
+    ASSERT_EQ(sink.events[1].first.sensorIds.size(), 1u);
+    EXPECT_EQ(sink.events[1].first.sensorIds[0],
+              static_cast<int32_t>(power->idOffset));
+    EXPECT_EQ(m.statistics().at("nst.readout_callbacks"), 2u);
+}
+
+TEST_F(Feed, DetailChangeYieldsOneCallbackWithTheNewDeviceId)
+{
+    ReadoutSink sink;
+    m.onNstDeviceChanged(sink.callback(), sink.post());
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 1; }));
+    ASSERT_EQ(sink.run(), 1u);
+    EXPECT_EQ(sink.events[0].first.deviceId, kGpu0); // fallback: identity
+    m.describeDevice(kGpu0, tal::nst::DeviceInfo{kGpuGuid, "TBD", {}});
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 2; }));
+    std::this_thread::sleep_for(kReadoutSettle);
+    EXPECT_EQ(sink.posts, 2u);
+    ASSERT_EQ(sink.run(), 1u);
+    EXPECT_FALSE(sink.events[1].second);
+    EXPECT_EQ(sink.events[1].first.deviceId, kGpuGuid);
+    EXPECT_EQ(sink.events[1].first.sensorIds.size(), 1u);
+}
+
+TEST_F(Feed, LastRegistrationWithdrawnYieldsARemovedCallback)
+{
+    ReadoutSink sink;
+    m.onNstDeviceChanged(sink.callback(), sink.post());
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 1; }));
+    ASSERT_EQ(sink.run(), 1u);
+    m.unregisterTelemetry("/gpu0/temp", kSensorIface, "Value");
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 2; }));
+    ASSERT_EQ(sink.run(), 1u);
+    ASSERT_EQ(sink.events.size(), 2u);
+    EXPECT_TRUE(sink.events[1].second);
+    // the last readout reported, so the producer finds its object
+    EXPECT_EQ(sink.events[1].first.identity, kGpu0);
+    EXPECT_EQ(sink.events[1].first.deviceUuidv8,
+              sink.events[0].first.deviceUuidv8);
+    EXPECT_TRUE(m.nstDevices().empty());
+    EXPECT_FALSE(m.nstDevice(kGpu0).has_value());
+    ASSERT_TRUE(waitFor([&] { return m.counters().devicesRemoved == 1; }));
+    std::this_thread::sleep_for(kReadoutSettle);
+    EXPECT_EQ(sink.posts, 2u); // the removal is reported once
+}
+
+TEST_F(Feed, CallbackIsHandedToPostOnTheWorkerAndRunsOnTheProducerLoop)
+{
+    std::thread::id worker;
+    m.postForTest([&] { worker = std::this_thread::get_id(); });
+    settle();
+    ASSERT_NE(worker, std::this_thread::get_id());
+    ReadoutSink sink;
+    // the post probes the module lock: a post under mutex_ would hang here
+    m.onNstDeviceChanged(sink.callback(), sink.post(&m));
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 1; }));
+    EXPECT_TRUE(sink.events.empty()); // the module never ran the callback
+    EXPECT_EQ(sink.threadsThatPosted(), (std::set<std::thread::id>{worker}));
+    EXPECT_EQ(sink.run(), 1u);
+    ASSERT_EQ(sink.events.size(), 1u);
+    EXPECT_EQ(sink.callbackThread, std::this_thread::get_id());
+    EXPECT_NE(sink.callbackThread, worker);
+}
+
+TEST_F(Feed, SecondSubscriberReplacesTheFirstAndIsLoggedOnce)
+{
+    KnobRefusalLog log; // any module line
+    ReadoutSink first;
+    ReadoutSink second;
+    m.onNstDeviceChanged(first.callback(), first.post());
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    ASSERT_TRUE(waitFor([&] { return first.posts == 1; }));
+    ASSERT_EQ(first.run(), 1u);
+    m.onNstDeviceChanged(second.callback(), second.post());
+    ASSERT_TRUE(waitFor([&] { return second.posts == 1; })); // replay
+    EXPECT_TRUE(log.seen("read-out subscriber replaced"));
+    ASSERT_EQ(second.run(), 1u);
+    EXPECT_EQ(second.events[0].first.identity, kGpu0);
+    EXPECT_FALSE(second.events[0].second);
+    // a later change reaches the second subscriber only
+    feed(m, record("/gpu0/power", power, kGpu0, 300.0));
+    ASSERT_TRUE(waitFor([&] { return second.posts == 2; }));
+    std::this_thread::sleep_for(kReadoutSettle);
+    EXPECT_EQ(first.posts, 1u);
+    ASSERT_EQ(second.run(), 1u);
+    EXPECT_EQ(second.events[1].first.sensorIds.size(), 2u);
+    size_t replacedLines = 0;
+    {
+        std::lock_guard<std::mutex> lock(log.mutex);
+        for (const auto& l : log.lines)
+        {
+            replacedLines += l.find("read-out subscriber replaced") !=
+                             std::string::npos;
+        }
+    }
+    EXPECT_EQ(replacedLines, 1u);
+}
+
+TEST_F(Feed, EmptyCallbackClearsTheSubscription)
+{
+    ReadoutSink sink;
+    m.onNstDeviceChanged(sink.callback(), sink.post());
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 1; }));
+    ASSERT_EQ(sink.run(), 1u);
+    m.onNstDeviceChanged({}, {});
+    settle();
+    feed(m, record("/gpu0/power", power, kGpu0, 300.0));
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 2; }));
+    std::this_thread::sleep_for(kReadoutSettle);
+    EXPECT_EQ(sink.posts, 1u);
+    EXPECT_EQ(m.counters().callerExceptions, 0u);
+}
+
+TEST_F(Feed, PostThatThrowsIsCountedAndTheDeviceIsReportedAgain)
+{
+    ReadoutSink sink;
+    sink.postThrows = true;
+    m.onNstDeviceChanged(sink.callback(), sink.post());
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    ASSERT_TRUE(waitFor([&] { return m.counters().readoutPostFailed == 1; }));
+    EXPECT_EQ(sink.posts, 0u);
+    EXPECT_EQ(m.statistics().at("nst.readout_post_failed"), 1u);
+    // the loop is back; the next change reports the device in full
+    sink.postThrows = false;
+    feed(m, record("/gpu0/power", power, kGpu0, 300.0));
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 1; }));
+    ASSERT_EQ(sink.run(), 1u);
+    EXPECT_FALSE(sink.events[0].second);
+    EXPECT_EQ(sink.events[0].first.sensorIds.size(), 2u);
+    EXPECT_EQ(m.counters().readoutPostFailed, 1u);
 }

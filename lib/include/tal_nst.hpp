@@ -4,7 +4,6 @@
 #pragma once
 
 #include "nst/nst_detail.hpp"
-#include "nst/nst_device_objects.hpp"
 #include "nst/nst_identity.hpp"
 #include "nst/nst_knobs.hpp"
 #include "nst/nst_settings.hpp"
@@ -206,13 +205,16 @@ class NstModule : public TelemetryHandler
         uint64_t manifests = 0;
         uint64_t unregistered = 0;
         uint64_t devices = 0;
-        uint64_t libraryRegistered = 0;   // sensors with a live reading
-        uint64_t failures = 0;            // all kinds
+        uint64_t libraryRegistered = 0; // sensors with a live reading
+        uint64_t failures = 0;          // all kinds
         uint64_t configApplied = 0;
-        uint64_t deviceObjectUpdates = 0; // D-Bus device read-out refreshed
-        uint64_t knobsRegistered = 0;     // accepted knob registrations
-        uint64_t knobsRefused = 0;        // sum of the nine knobsRefused* below
-        // --- knob registration refusals by reason (review A-2, 17 Nov 2026):
+        // --- device read-out: the module reports, the host publishes
+        uint64_t readoutUpdates = 0;    // read-out recomputed on the worker
+        uint64_t readoutCallbacks = 0;  // change callbacks handed to `post`
+        uint64_t readoutPostFailed = 0; // the subscriber's `post` threw
+        uint64_t knobsRegistered = 0;   // accepted knob registrations
+        uint64_t knobsRefused = 0;      // sum of the nine knobsRefused* below
+        // --- knob registration refusals by reason (added 17 Nov 2026):
         // the module's own checks on the producer thread ...
         uint64_t knobsRefusedNoApply = 0;       // apply empty
         uint64_t knobsRefusedNoPost = 0;        // post empty
@@ -395,6 +397,21 @@ class NstModule : public TelemetryHandler
      *  thread-safe. */
     std::optional<nst_knobs::Counters> knobCounters() const;
 
+    // --- device read-out: the module reports, the producer
+    // publishes Telemetry.Nst.Device on its own tree ---
+    /** Any thread: one readout per device with a registration (sensor in
+     *  registry_ or announced knob in knobRegs_), from the same state under
+     *  mutex_; sensor ids and knobs sorted. */
+    std::vector<tal::nst::DeviceReadout> nstDevices() const noexcept override;
+    std::optional<tal::nst::DeviceReadout>
+        nstDevice(std::string_view identity) const noexcept override;
+    /** Producer thread. Stores the one subscriber under mutex_ (a second
+     *  call replaces the first, logged) and posts one worker job that
+     *  replays every current device through `post`. An empty `cb` or
+     *  `post` clears the subscription. Never blocks, never throws. */
+    void onNstDeviceChanged(tal::nst::DeviceReadoutChanged cb,
+                            tal::nst::LoopPost post) noexcept override;
+
     /** Settings seam, also callable directly (tests, or a daemon that owns
      *  the settings watch itself): enabled + numeric udp://host:port endpoint
      *  + tcp:// actuation ingress (empty = off). Applied on the worker. */
@@ -420,10 +437,7 @@ class NstModule : public TelemetryHandler
      *  last sampled by the worker at a Dispatch. Any thread. */
     std::map<std::string, uint64_t> statistics() const override;
 
-    // --- device read-out (design chapter 8): one D-Bus object per device ---
-    /** The per-device view the read-out publishes, built from the live
-     *  registrations (tests and tools; the objects are on D-Bus). */
-    std::map<std::string, nst_status::DeviceView> deviceViews() const;
+    /** The URN text of a device (Device.DeviceUUIDv8). */
     static std::string urnUuidString(uint32_t schemaId, uint64_t deviceId);
     size_t size() const;
     /** Snapshot of the worker's flags (any thread). */
@@ -500,8 +514,8 @@ class NstModule : public TelemetryHandler
      *  failures, and every deferred caller-side line (emitLogs), goes
      *  through here. Direct lg2 remain: the Worker class's own three lines
      *  (settings bus unavailable, worker loop ended, worker job threw),
-     *  "worker not started" in namespaceInit and the read-out attach
-     *  warning; none of them runs under mutex_ or on the producer path. */
+     *  "worker not started" in namespaceInit; none of them runs under
+     *  mutex_ or on the producer path. */
     static void logLine(LogLevel level, std::string text) noexcept;
     struct DeviceEntry
     {
@@ -539,8 +553,8 @@ class NstModule : public TelemetryHandler
         std::string modelName;
         std::string serialNumber;
     };
-    /** What deviceViews() shows of the detail; published by the worker
-     *  under mutex_. */
+    /** What the read-out shows of the detail (DeviceReadout deviceId and
+     *  serialNumber); published by the worker under mutex_. */
     struct DetailView
     {
         std::string id;
@@ -703,11 +717,17 @@ class NstModule : public TelemetryHandler
         tal::nst::LoopPost post;
     };
     void workerRegisterKnob(const Key& key, const KnobReg& reg) noexcept;
-    /** Worker thread: publish the device read-out (object manager) on the loop.
-     */
-    void attachDeviceObjects(sd_event* loop) noexcept;
-    /** Worker thread: make the D-Bus device objects match the registrations. */
-    void refreshDeviceObjects() noexcept;
+    /** mutex_ held: the readout of every device, keyed by identity (the
+     *  body of nstDevices / nstDevice / publishReadouts). */
+    std::map<std::string, tal::nst::DeviceReadout> readoutsLocked() const;
+    /** Worker thread, after every manifest-changing event (device or sensor
+     *  registered or removed, detail changed, knob announced or withdrawn,
+     *  catalog loaded): recompute the readouts, diff them against what
+     *  the subscriber was last told (publishedReadouts_) and hand one
+     *  callback per changed device to the subscriber's `post`, removals
+     *  first, outside mutex_. Without a subscriber nothing is remembered as
+     *  told, so the next subscriber's replay is complete. */
+    void publishReadouts() noexcept;
     void workerUnregisterKnob(const Key& key,
                               const std::string& identity) noexcept;
     DeviceEntry* deviceFor(const std::string& identity, uint64_t deviceId,
@@ -722,8 +742,8 @@ class NstModule : public TelemetryHandler
     void workerDescribeDevice(const std::string& identity,
                               const DescribedDetail& described) noexcept;
     /** The detail changed: re-AddSensor every bound registration of the
-     *  device (the manifest entry is replaced), debounced manifest, D-Bus
-     *  read-out refreshed (contract v2 C.5). */
+     *  device (the manifest entry is replaced), debounced manifest, the
+     *  read-out published (contract v2 C.5). */
     void workerApplyDetail(const std::string& identity,
                            DeviceEntry& entry) noexcept;
     void publishDetail(const std::string& identity,
@@ -806,7 +826,16 @@ class NstModule : public TelemetryHandler
     CatalogueState catalogueState_ = CatalogueState::Unloaded;
     CatalogueLoader
         catalogueLoader_; // tests only; empty = SchemaDatabase::Load
-    nst_status::DeviceObjects deviceObjects_;        // worker-owned
+    /** The one read-out subscriber; mutex_. */
+    struct ReadoutSubscriber
+    {
+        tal::nst::DeviceReadoutChanged callback;
+        tal::nst::LoopPost post;
+    };
+    std::optional<ReadoutSubscriber> readoutSubscriber_;
+    /** What the current subscriber was last told, by identity; worker-owned
+     *  (publishReadouts diffs against it, the subscribe job clears it). */
+    std::map<std::string, tal::nst::DeviceReadout> publishedReadouts_;
     std::vector<PendingTelemetry> pendingTelemetry_; // registered while Loading
     std::map<Key, size_t, KeyLess>
         pendingIndex_; // key -> index in pendingTelemetry_

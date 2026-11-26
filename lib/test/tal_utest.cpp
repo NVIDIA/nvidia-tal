@@ -73,6 +73,17 @@ TEST(TalPreInit, StatisticsBeforeInitIsEmpty)
     EXPECT_TRUE(TelemetryAggregator::statistics("nst").empty());
 }
 
+TEST(TalPreInit, NstReadoutBeforeInitIsEmptyAndSubscribeIsDropped)
+{
+    EXPECT_TRUE(TelemetryAggregator::nstDevices().empty());
+    EXPECT_FALSE(TelemetryAggregator::nstDevice("any").has_value());
+    unsigned calls = 0;
+    EXPECT_NO_THROW(TelemetryAggregator::onNstDeviceChanged(
+        [&](const DeviceReadout&, bool) { ++calls; },
+        [](std::function<void()> job) { job(); }));
+    EXPECT_EQ(calls, 0u);
+}
+
 TEST(TalPreInit, RepeatCallsBeforeInitDoNotCrash)
 {
     // Exercises the repeatFailCount throttling guard (> 5 calls) up to and
@@ -312,9 +323,33 @@ TEST(TalPostInit, NstStatisticsAreReachableThroughTheAggregator)
         EXPECT_EQ(name.rfind("nst.", 0), 0u) << name;
     }
 }
+
+TEST(TalPostInit, NstReadoutIsReachableAndEmptyWithoutRegistrations)
+{
+    // The read API answers from the module (no registration yet: nothing);
+    // a subscription is taken without a callback to deliver.
+    EXPECT_TRUE(TelemetryAggregator::nstDevices().empty());
+    EXPECT_FALSE(TelemetryAggregator::nstDevice("any").has_value());
+    unsigned calls = 0;
+    EXPECT_NO_THROW(TelemetryAggregator::onNstDeviceChanged(
+        [&](const DeviceReadout&, bool) { ++calls; },
+        [](std::function<void()> job) { job(); }));
+    EXPECT_EQ(calls, 0u);
+    EXPECT_TRUE(
+        TelemetryAggregator::statistics("nst").count("nst.readout_updates"));
+}
 #else
 TEST(TalPostInit, NstStatisticsAreEmptyWithoutTheModule)
 {
     EXPECT_TRUE(TelemetryAggregator::statistics("nst").empty());
+}
+
+TEST(TalPostInit, NstReadoutIsEmptyWithoutTheModule)
+{
+    EXPECT_TRUE(TelemetryAggregator::nstDevices().empty());
+    EXPECT_FALSE(TelemetryAggregator::nstDevice("any").has_value());
+    EXPECT_NO_THROW(TelemetryAggregator::onNstDeviceChanged(
+        [](const DeviceReadout&, bool) {},
+        [](std::function<void()> job) { job(); }));
 }
 #endif

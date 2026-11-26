@@ -249,7 +249,6 @@ class NstModule::Worker
                                e.what());
                 }
             }
-            owner_.attachDeviceObjects(event.get());
             while (!exitRequested_)
             {
                 event.run(std::nullopt);
@@ -260,7 +259,6 @@ class NstModule::Worker
             // Orderly teardown on the loop thread: the library must be
             // released where it was used.
             owner_.workerApplyConfig(false, "", "");
-            owner_.deviceObjects_.detach();
             if (settings_ != nullptr)
             {
                 settings_->detach(); // cancels a read in flight
@@ -1374,7 +1372,9 @@ std::map<std::string, uint64_t> NstModule::statistics() const
     out["nst.deferred"] = c.deferred;
     out["nst.identity_refused"] = c.identityRefused;
     out["nst.revision_mismatch"] = c.revisionMismatch;
-    out["nst.devices.updates"] = c.deviceObjectUpdates;
+    out["nst.readout_updates"] = c.readoutUpdates;
+    out["nst.readout_callbacks"] = c.readoutCallbacks;
+    out["nst.readout_post_failed"] = c.readoutPostFailed;
     out["nst.updates"] = c.updates;
     out["nst.updates_unregistered"] = c.updatesUnregistered;
     out["nst.updates_not_ready"] = c.updatesNotReady;
@@ -1699,7 +1699,7 @@ void NstModule::workerLoadCatalogue() noexcept
         {
             // the lock is held here; the rebuild takes its own locks, so
             // post it
-            worker_->post([this] { refreshDeviceObjects(); });
+            worker_->post([this] { publishReadouts(); });
         }
     }
     if (loaded)
@@ -2101,7 +2101,7 @@ void NstModule::workerApplyDetail(const std::string& identity,
         ++counters_.detailUpdates;
     }
     worker_->armManifest(kManifestDebounce);
-    refreshDeviceObjects();
+    publishReadouts();
 }
 
 void NstModule::workerDrain() noexcept
@@ -2570,9 +2570,9 @@ void NstModule::rearm() noexcept
 
 void NstModule::workerManifestNow() noexcept
 {
-    // The read-out body follows every manifest change, streaming or not:
+    // The read-out follows every manifest change, streaming or not:
     // devices register before streaming is enabled.
-    refreshDeviceObjects();
+    publishReadouts();
     if (!nst_ || !active_)
     {
         return; // the library drops a manifest while inactive anyway
@@ -2955,13 +2955,13 @@ void NstModule::workerRegisterKnob(const Key& key, const KnobReg& reg) noexcept
     const tal::nst::KnobDefinition& def = *reg.definition;
     if (!def.announce)
     {
-        // Catalog policy: the knob is known (D-Bus read-out, documents)
-        // but not offered over NST; its apply never runs.
+        // Catalog policy: the knob is known (read-out, documents) but
+        // not offered over NST; its apply never runs.
         logLine(LogLevel::Info, "knob " + std::get<0>(key) + " " +
                                     std::get<2>(key) + " (" +
                                     (def.name != nullptr ? def.name : "") +
                                     ") registered, not announced");
-        refreshDeviceObjects();
+        publishReadouts();
         return;
     }
     auto* entry = deviceFor(reg.identity, reg.deviceId, *reg.schema);
@@ -3020,7 +3020,7 @@ void NstModule::workerRegisterKnob(const Key& key, const KnobReg& reg) noexcept
             "knob announced " + std::get<0>(key) + " " + std::get<2>(key) +
                 " as " + (def.name != nullptr ? def.name : "") + " (type " +
                 std::to_string(static_cast<uint16_t>(def.type)) + ")");
-    refreshDeviceObjects();
+    publishReadouts();
 }
 
 void NstModule::workerUnregisterKnob(const Key& key,
@@ -3037,7 +3037,7 @@ void NstModule::workerUnregisterKnob(const Key& key,
             failure(Fail::Registration,
                     std::string("knob remove: ") + e.what());
         }
-        refreshDeviceObjects();
+        publishReadouts();
     }
     if (auto it = devices_.find(identity); it != devices_.end())
     {
@@ -3231,56 +3231,7 @@ std::optional<double>
     }, v);
 }
 
-// ------------------------------------------------- manifest read-out
-
-std::map<std::string, nst_status::DeviceView> NstModule::deviceViews() const
-{
-    std::map<std::string, nst_status::DeviceView> out;
-    std::lock_guard<std::mutex> lock(mutex_);
-    // HardwareUUID is DeviceDetail.id (the device's own Redfish identifier)
-    // and SerialNumber is DeviceDetail.serial_number, as the worker last
-    // published them; the identity until the producer describes the device.
-    const auto detailOf = [this](const std::string& identity) {
-        const auto d = detailViews_.find(identity);
-        return d != detailViews_.end() ? d->second : DetailView{identity, {}};
-    };
-    for (const auto& [key, reg] : registry_)
-    {
-        const std::string uuid = urnUuidString(reg->schema->schemaId,
-                                               reg->deviceId);
-        auto& v = out[uuid];
-        v.schemaId = reg->schema->schemaId;
-        v.uuidv8 = uuid;
-        const auto d = detailOf(reg->meta.identity.value);
-        v.hardwareUuid = d.id;
-        v.serialNumber = d.serialNumber;
-        v.sensorIds.push_back(static_cast<int32_t>(reg->sensorId));
-    }
-    for (const auto& [key, reg] : knobRegs_)
-    {
-        const tal::nst::KnobDefinition& def = *reg.definition;
-        if (!def.announce)
-        {
-            continue; // known to the catalog, not offered over NST
-        }
-        const std::string uuid = urnUuidString(def.schemaId, reg.deviceId);
-        auto& v = out[uuid];
-        v.schemaId = def.schemaId;
-        v.uuidv8 = uuid;
-        const auto d = detailOf(reg.identity);
-        v.hardwareUuid = d.id;
-        v.serialNumber = d.serialNumber;
-        v.knobs.emplace_back(def.type == ::nst::KnobType::CPUPower ? "CPUPower"
-                                                                   : "GPUPower",
-                             kLocatorIndexOmitted, def.name);
-    }
-    for (auto& [uuid, v] : out)
-    {
-        std::sort(v.sensorIds.begin(), v.sensorIds.end());
-        std::sort(v.knobs.begin(), v.knobs.end());
-    }
-    return out;
-}
+// ------------------------------------------------------ URN text
 
 std::string NstModule::urnUuidString(uint32_t schemaId, uint64_t deviceId)
 {
@@ -3299,35 +3250,248 @@ std::string NstModule::urnUuidString(uint32_t schemaId, uint64_t deviceId)
     return out;
 }
 
-void NstModule::attachDeviceObjects(sd_event* loop) noexcept
+// -------------------------------------------------- device read-out
+
+std::map<std::string, tal::nst::DeviceReadout> NstModule::readoutsLocked() const
 {
-    std::string processName;
+    std::map<std::string, tal::nst::DeviceReadout> out;
+    const std::string revision = tal::nst_catalogue::revision();
+    // deviceId is DeviceDetail.id (the join key to the device's Redfish
+    // resource) and serialNumber is DeviceDetail.serial_number, as the
+    // worker last published them; the identity until the producer
+    // describes the device.
+    const auto detailOf = [this](const std::string& identity) {
+        const auto d = detailViews_.find(identity);
+        return d != detailViews_.end() ? d->second : DetailView{identity, {}};
+    };
+    const auto deviceOf = [&](const std::string& identity, uint32_t schemaId,
+                              uint64_t deviceId) -> tal::nst::DeviceReadout& {
+        auto [it, inserted] = out.try_emplace(identity);
+        if (inserted)
+        {
+            tal::nst::DeviceReadout& r = it->second;
+            r.identity = identity;
+            r.schemaId = schemaId;
+            r.deviceUuidv8 = urnUuidString(schemaId, deviceId);
+            const DetailView d = detailOf(identity);
+            r.deviceId = d.id;
+            r.serialNumber = d.serialNumber;
+            r.catalogueRevision = revision;
+        }
+        return it->second;
+    };
+    for (const auto& [key, reg] : registry_)
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        processName = processName_;
+        deviceOf(reg->meta.identity.value, reg->schema->schemaId, reg->deviceId)
+            .sensorIds.push_back(static_cast<int32_t>(reg->sensorId));
     }
+    for (const auto& [key, reg] : knobRegs_)
+    {
+        const tal::nst::KnobDefinition& def = *reg.definition;
+        if (!def.announce)
+        {
+            continue; // known to the catalog, not offered over NST
+        }
+        deviceOf(reg.identity, def.schemaId, reg.deviceId)
+            .knobs.push_back(tal::nst::KnobReadout{
+                def.type == tal::nst::KnobType::CPUPower ? "CPUPower"
+                                                         : "GPUPower",
+                kLocatorIndexOmitted});
+    }
+    for (auto& [identity, r] : out)
+    {
+        std::sort(r.sensorIds.begin(), r.sensorIds.end());
+        std::sort(
+            r.knobs.begin(), r.knobs.end(),
+            [](const tal::nst::KnobReadout& a, const tal::nst::KnobReadout& b) {
+            return std::tie(a.type, a.locatorIndex) <
+                   std::tie(b.type, b.locatorIndex);
+        });
+    }
+    return out;
+}
+
+std::vector<tal::nst::DeviceReadout> NstModule::nstDevices() const noexcept
+{
     try
     {
-        deviceObjects_.attach(loop, processName,
-                              tal::nst_catalogue::revision());
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto readouts = readoutsLocked();
+        std::vector<tal::nst::DeviceReadout> out;
+        out.reserve(readouts.size());
+        for (auto& [identity, r] : readouts)
+        {
+            out.push_back(std::move(r));
+        }
+        return out;
     }
-    catch (const std::exception& e)
+    catch (...)
     {
-        lg2::warning(
-            "NST: device read-out not published for {PROC}: {ERR}; streaming is unaffected",
-            "PROC", processName, "ERR", e.what());
+        return {};
     }
 }
 
-void NstModule::refreshDeviceObjects() noexcept
+std::optional<tal::nst::DeviceReadout>
+    NstModule::nstDevice(std::string_view identity) const noexcept
 {
-    if (!deviceObjects_.attached())
+    try
     {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto readouts = readoutsLocked();
+        const auto it = readouts.find(std::string(identity));
+        if (it == readouts.end())
+        {
+            return std::nullopt;
+        }
+        return std::move(it->second);
+    }
+    catch (...)
+    {
+        return std::nullopt;
+    }
+}
+
+void NstModule::onNstDeviceChanged(tal::nst::DeviceReadoutChanged cb,
+                                   tal::nst::LoopPost post) noexcept
+{
+    contained(mutex_, counters_, [&] {
+        // Producer thread: the subscriber is stored under mutex_ and the
+        // replay is one worker post (a queue push, as every other post);
+        // the log line is written after the lock.
+        DeferredLogs logs;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const bool had = readoutSubscriber_.has_value();
+            if (!cb || !post)
+            {
+                readoutSubscriber_.reset();
+                logs.push_back(
+                    {false, had ? std::string("read-out subscription cleared")
+                                : std::string("read-out subscription refused: "
+                                              "empty callback or post")});
+                if (worker_)
+                {
+                    worker_->post([this] { publishedReadouts_.clear(); });
+                }
+            }
+            else
+            {
+                readoutSubscriber_ = ReadoutSubscriber{std::move(cb),
+                                                       std::move(post)};
+                if (had)
+                {
+                    logs.push_back(
+                        {false, "read-out subscriber replaced: one subscriber "
+                                "per process, the earlier callback receives "
+                                "nothing further"});
+                }
+                // Replay on the worker, in order with later changes: it
+                // forgets what the earlier subscriber was told and reports
+                // every current device. Before namespaceInit there is no
+                // worker and no device; the first publish after the
+                // catalog read reports everything.
+                if (worker_)
+                {
+                    worker_->post([this] {
+                        publishedReadouts_.clear();
+                        publishReadouts();
+                    });
+                }
+            }
+        }
+        emitLogs(logs);
+    });
+}
+
+void NstModule::publishReadouts() noexcept
+{
+    std::map<std::string, tal::nst::DeviceReadout> now;
+    std::optional<ReadoutSubscriber> subscriber;
+    try
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        now = readoutsLocked();
+        ++counters_.readoutUpdates;
+        subscriber = readoutSubscriber_;
+    }
+    catch (const std::exception& e)
+    {
+        logLine(LogLevel::Warning,
+                std::string("read-out not computed: ") + e.what());
         return;
     }
-    deviceObjects_.apply(deviceViews());
-    std::lock_guard<std::mutex> lock(mutex_);
-    ++counters_.deviceObjectUpdates;
+    if (!subscriber)
+    {
+        publishedReadouts_.clear(); // nobody was told anything
+        return;
+    }
+    // One callback per device whose readout differs from what the
+    // subscriber was last told: removals first, then appearances and
+    // changes, each with the complete current lists.
+    struct Change
+    {
+        tal::nst::DeviceReadout readout;
+        bool removed;
+    };
+    std::vector<Change> changes;
+    for (const auto& [identity, last] : publishedReadouts_)
+    {
+        if (!now.contains(identity))
+        {
+            changes.push_back({last, true});
+        }
+    }
+    for (const auto& [identity, readout] : now)
+    {
+        const auto it = publishedReadouts_.find(identity);
+        if (it == publishedReadouts_.end() || it->second != readout)
+        {
+            changes.push_back({readout, false});
+        }
+    }
+    publishedReadouts_ = std::move(now);
+    // Outside mutex_: the producer's post is its own queue push, and the
+    // callback itself runs later on the producer's loop, never here.
+    uint64_t posted = 0;
+    uint64_t failed = 0;
+    std::string firstError;
+    for (Change& change : changes)
+    {
+        const std::string identity = change.readout.identity;
+        try
+        {
+            subscriber->post(
+                [cb = subscriber->callback, readout = std::move(change.readout),
+                 removed = change.removed] { cb(readout, removed); });
+            ++posted;
+        }
+        catch (const std::exception& e)
+        {
+            ++failed;
+            if (firstError.empty())
+            {
+                firstError = e.what();
+            }
+            if (!change.removed)
+            {
+                // not told after all: the next publish reports it again
+                publishedReadouts_.erase(identity);
+            }
+        }
+    }
+    if (posted != 0 || failed != 0)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        counters_.readoutCallbacks += posted;
+        counters_.readoutPostFailed += failed;
+    }
+    if (failed != 0)
+    {
+        logLine(LogLevel::Warning,
+                "read-out: " + std::to_string(failed) +
+                    " change callback(s) not posted to the producer's loop: " +
+                    firstError);
+    }
 }
 
 } // namespace tal

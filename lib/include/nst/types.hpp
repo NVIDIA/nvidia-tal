@@ -11,7 +11,11 @@
  *    constants and never writes these;
  *  - the parameter types of the TelemetryAggregator calls a streaming
  *    producer makes: DeviceInfo (describeDevice), KnobMeta, KnobApply,
- *    KnobDone, KnobStatus, LoopPost (registerKnob).
+ *    KnobDone, KnobStatus, LoopPost (registerKnob);
+ *  - the read-out types the module reports its devices with:
+ *    DeviceReadout, KnobReadout, DeviceReadoutChanged (nstDevices,
+ *    nstDevice, onNstDeviceChanged). The producer publishes them on its
+ *    own D-Bus service as com.nvidia.Telemetry.Nst.Device.
  *
  * Nothing here depends on libnst: producers never include libnst, so the
  * values that must equal libnst's (KnobType, KnobStatus) are mirrored and
@@ -19,7 +23,9 @@
  */
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace tal::nst
 {
@@ -168,5 +174,69 @@ struct DeviceInfo
      *  schemas whose serial is per device (cpu, processor_module) */
     std::string_view serialNumber;
 };
+
+/**
+ * The device read-out: what the module has registered for
+ * one device, as the producer publishes it on its own D-Bus service and
+ * tree (phosphor-dbus-interfaces com.nvidia.Telemetry.Nst.Device:
+ * SchemaId, DeviceUUIDv8, DeviceId, SensorIds, Knobs; the comment on each
+ * field names its property, or says that the field stays in the library).
+ * The module serves no D-Bus object of its own: it reports, the host
+ * publishes.
+ * Snapshots come from TelemetryAggregator::nstDevices() and nstDevice();
+ * changes arrive through onNstDeviceChanged().
+ */
+/** One announced knob of a device: Device.Knobs, a(su). The catalogue
+ *  knob name is not part of the read-out: the catalogue installed with the
+ *  image maps a knob type of a schema to its name, and the module keeps the
+ *  name for its own journal lines. */
+struct KnobReadout
+{
+    std::string type;      /**< the KnobType spelled as the spec spells
+                            *   it: "CPUPower", "GPUPower" */
+    uint32_t locatorIndex; /**< spec 1.5 14.6.1; 0xFFFFFFFF = omitted (every
+                            *   device has its own URN) */
+    bool operator==(const KnobReadout&) const = default;
+};
+
+struct DeviceReadout
+{
+    /** the identity text the producer put on its records (TelemetryData
+     *  identity, KnobMeta identity): the producer's own key for the device,
+     *  by which it finds the object to update or drop. Known to the module
+     *  and the producer, not a D-Bus property. Never empty. */
+    std::string identity;
+    uint32_t schemaId;        /**< Device.SchemaId */
+    std::string deviceUuidv8; /**< Device.DeviceUUIDv8: the URN text */
+    /** Device.DeviceId: the join key to the device's Redfish resource (its
+     *  Chassis UUID, or its SerialNumber where the resource has no UUID),
+     *  sent on the wire as DeviceDetail.id; not the URN's device_id. The
+     *  identity text until the producer describes the device. */
+    std::string deviceId;
+    /** DeviceDetail.serial_number as sent (empty for a schema that sends
+     *  none). Known to the module, not a D-Bus property. */
+    std::string serialNumber;
+    /** the catalog revision the module was built from. Known to the
+     *  module, not a D-Bus property. */
+    std::string catalogueRevision;
+    /** Device.SensorIds: every registered wire sensor id, sorted */
+    std::vector<int32_t> sensorIds;
+    /** Device.Knobs: every announced knob, sorted by type, index */
+    std::vector<KnobReadout> knobs;
+    bool operator==(const DeviceReadout&) const = default;
+};
+
+/**
+ * The change callback of onNstDeviceChanged. `removed` false: the device
+ * appeared or its registrations or detail changed; the readout carries the
+ * complete current lists (one callback per device per change, never one per
+ * sensor). `removed` true: the device's last registration was withdrawn;
+ * the readout is the last one reported for it, so the producer can find the
+ * object to drop by `identity`. Runs on the producer's loop through the
+ * LoopPost given at subscription, never under a module lock, never on the
+ * module's worker thread.
+ */
+using DeviceReadoutChanged =
+    std::function<void(const DeviceReadout&, bool removed)>;
 
 } // namespace tal::nst

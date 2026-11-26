@@ -22,7 +22,9 @@ NST stream, and exposes the writable values the producer offers as NST
 actuation knobs. It never reads D-Bus on the producer thread and never
 blocks the producer's loop: the producer-side calls touch in-memory tables
 under one mutex and post to a worker thread (`tal_nst.hpp:75-102`,
-`updateRecord` at `nst_module.cpp:1160`). It depends on libnst (the
+`updateRecord` at `nst_module.cpp:1160`). It serves nothing on D-Bus:
+the device read-out is a read API, and the producer publishes it on its
+own tree ("Device read-out"). It depends on libnst (the
 transport and the schema database loader) and on the catalog
 (`../../catalogue`, compiled at build time into a schema database and a
 constants header). A producer daemon sets two fields on each record it
@@ -84,7 +86,7 @@ their absence an error, the platform recipe sets it explicitly;
                                             ▼
                                         NstModule worker thread
                                         (sd_event loop, timers, settings read,
-                                         D-Bus read-out objects)
+                                         read-out diff -> producer's post)
                                             │  AddDevice / AddSensor / AddValue /
                                             │  Dispatch / DispatchManifest / SetConfig
                                             ▼
@@ -105,7 +107,7 @@ Three threads touch the module:
 | thread | what it does | code |
 |---|---|---|
 | producer thread (the daemon's loop) | `updateRecord` per record: registry lookup, first-sight registration (catalog lookup, SHA-256, map inserts), rebind, queue push; `describeDevice`, `registerKnob`, `unregister*` copy their inputs and post one job. No D-Bus, no file I/O, no libnst call except the in-memory `SchemaDatabase::FindSensor` at first sight (`nst_module.cpp:627`). Log lines composed under the lock are written after it (`DeferredLogs`, `emitLogs` `:544`). | `tal_nst.hpp:85-93`, `updateRecord :1160-1284`, `contained :783` |
-| module worker thread | owns the libnst instance and every call on it, the catalog read, the settings read and its retry, the manifest / dispatch / recovery timers, and the D-Bus read-out objects | `Worker :60-325`, `tal_nst.hpp:94-102` |
+| module worker thread | owns the libnst instance and every call on it, the catalog read, the settings read and its retry, the manifest / dispatch / recovery timers, and the read-out publish (`publishReadouts`: diff, one callback per changed device handed to the producer's `post`) | `Worker :60-325`, `tal_nst.hpp:94-102` |
 | libnst actuation thread | runs `KnobRegistry::onRequest`: finds the knob, marks it busy, posts the producer's setter onto the producer's loop and waits up to `kApplyTimeout`; never runs the setter itself | `nst_knobs.cpp:369-510`, `nst_knobs.hpp:43-45` |
 
 Lock order. `mutex_` (registry, counters, published state) is taken first;
@@ -125,7 +127,7 @@ thread (`tal_nst.hpp:78-84`).
 
 ## How to review this change
 
-### Reading order (six layers of about 30 minutes)
+### Reading order (seven layers of about 30 minutes)
 
 | layer | files and lines | the invariant it owns |
 |---|---|---|
@@ -134,7 +136,8 @@ thread (`tal_nst.hpp:78-84`).
 | 3. Record path and worker | `nst_module.cpp` `Worker :60-325`, `namespaceInit :348-465`, `mapTelemetryLocked :595-781`, `registerRecordLocked :1083`, `rebindLocked :1099`, `updateRecord :1160-1284`, `workerLoadCatalogue :1533-1714`, `workerRegister :1829` | first sight, rebind, held-while-loading, bounded drop-oldest queue (`kQueueCapacity`), no blocking call on the producer thread; `namespaceInit` returns before the catalog is read |
 | 4. Failure and configuration | `workerDrain :2099`, `workerDispatch :2166`, `resetReadings :2215`, `armLostRetry :2282`, `registerLost :2305`, `workerRecover :2338`, `flushPending :2358`, `isNumericUdpEndpoint :2391`, `workerApplyConfig :2427-2545`, `rearm :2547`, `success :2921`, `failure :2930-2965` | one probe batch while sends fail; 10 failures suspend; 5 s doubling to 300 s; flush before disable or endpoint change; numeric UDP endpoint only |
 | 5. Knobs | `nst_knobs.cpp` `registerKnob :206`, `onRequest :369-510`, `release :512`; `nst_module.cpp` `bindKnobsOnAnchorLocked :1120`, `registerKnob :2664`, `mapKnobLocked :2725`, `workerRegisterKnob :2833` | one request in flight per knob; busy until the setter's Done; generation token defeats a late or repeated Done; the setter runs on the producer's loop, never on the library thread; 10 s wait |
-| 6. The only D-Bus | `lib/nst/nst_settings.{hpp,cpp}`, `lib/nst/nst_device_objects.{hpp,cpp}`, `workerSettingsRead :2590`, `workerSettingsReply :2611` | one asynchronous `GetAll` and one `PropertiesChanged` match, on the worker's own connection; the read-out objects on the worker loop; nothing else (test `NoDbusReadIsIssuedForAnyDevice`) |
+| 6. The only D-Bus | `lib/nst/nst_settings.{hpp,cpp}`, `workerSettingsRead :2590`, `workerSettingsReply :2611` | one asynchronous `GetAll` and one `PropertiesChanged` match, on the worker's own connection; nothing else: the module serves no object (test `NoDbusReadIsIssuedForAnyDevice`) |
+| 7. Device read-out | `lib/include/nst/types.hpp` (`DeviceReadout`, `KnobReadout`, `DeviceReadoutChanged`), `tal.hpp` (`nstDevices`, `nstDevice`, `onNstDeviceChanged`), `nst_module.cpp` section "device read-out" (`readoutsLocked`, `publishReadouts`, `onNstDeviceChanged`) | the module reports, the producer publishes: snapshot under `mutex_`; one callback per changed device, replay on subscribe, `removed` on the last withdrawal, handed to the producer's `post` outside the lock, never run on the worker |
 
 ### Risk areas to look at
 
@@ -162,9 +165,9 @@ thread (`tal_nst.hpp:78-84`).
 
 ### Invariant to test
 
-The four test programs hold 158 tests (`nst_knobs_test` 29,
-`nst_settings_test` 12, `nst_module_test` 107, `nst_wire_schema_test`
-10). The ones that pin the rules above:
+The four test programs hold 167 tests (`nst_knobs_test` 29,
+`nst_settings_test` 12, `nst_module_test` 116, `nst_wire_schema_test`
+10); `lib/test/tal_utest` adds the aggregator-level checks. The ones that pin the rules above:
 
 | rule | test (`lib/nst/test/*_test.cpp`) |
 |---|---|
@@ -200,6 +203,7 @@ The four test programs hold 158 tests (`nst_knobs_test` 29,
 | describe before the bind makes the first manifest final; after, one re-add and one manifest; empty fields keep | `DescribeBeforeFirstBindMakesTheFirstManifestCarryTheDetail`, `DescribeAfterBindReAddsTheSensorsOnceAndSendsOneManifest`, `DescribeWithEmptyFieldsKeepsTheCurrentValues`, `DescribeBeforeInitIsKeptForTheFirstBind` |
 | per-schema serial rule; detail survives a rebuild | `GpuSerialHandedOverIsNotSent`, `CpuDescribedByTheProducerCarriesIdSerialAndModel`, `UndescribedDevicesKeepTheFallbackDetail`, `CpuDetailSurvivesTheDeviceAcrossARebuild` |
 | no D-Bus read for any device; the producer is never blocked or thrown at | `NoDbusReadIsIssuedForAnyDevice`, `ProducerIsNeverBlockedOrThrownAtByALibraryThatMisbehaves`, `BlockedLoggingNeverHoldsTheProducerLock`, `WorkerJobThatThrowsIsLoggedNotFatal` |
+| read-out: snapshot from the registry; replay on subscribe; one callback per device change with complete lists; removal callback; handed to `post` on the worker and run on the producer's loop, never under the lock; one subscriber per process; a throwing `post` is counted and retried | `ReadoutSnapshotListsTheDeviceWithItsSensorsKnobsAndDetail`, `SubscribeReplaysEveryCurrentDevice`, `DeviceAppearingYieldsOneCallbackWithCompleteLists`, `DetailChangeYieldsOneCallbackWithTheNewDeviceId`, `LastRegistrationWithdrawnYieldsARemovedCallback`, `CallbackIsHandedToPostOnTheWorkerAndRunsOnTheProducerLoop`, `SecondSubscriberReplacesTheFirstAndIsLoggedOnce`, `EmptyCallbackClearsTheSubscription`, `PostThatThrowsIsCountedAndTheDeviceIsReportedAgain`; `lib/test/tal_utest.cpp`: `NstReadoutBeforeInitIsEmptyAndSubscribeIsDropped`, `NstReadoutIsReachableAndEmptyWithoutRegistrations` |
 | every counter has a stable name | `StatisticsSnapshotNamesEveryCounter`, `StatisticsFollowTheCounters`, `SnapshotsAreConsistentWhileTheWorkerChangesThem` |
 | generated rows match the loaded database | `GeneratedRowUnitsMatchTheLoadedDatabase`, `IntegerSensorTypesSaturateAtTheirLimits`, `ConversionsCoverEveryPrecision` |
 
@@ -213,7 +217,8 @@ meson test -C build nst_knobs_test nst_settings_test nst_module_test
 Needs: libnst found by pkg-config (`meson.build:21`), `flatc`
 (`lib/gen/nst/meson.build`, compiles the catalog to
 `nvidia-5703.schemadb.bin`), python3 (the catalog tools), OpenSSL,
-phosphor-dbus-interfaces with `xyz.openbmc_project.Telemetry.Nst`. The
+sdbusplus and sdeventplus (the settings read and the worker loop); not
+phosphor-dbus-interfaces (the module serves no object). The
 tests load the schema database this build generated: `test/meson.build`
 sets `NST_CATALOGUE` to its path (`test/meson.build:49-52`); the module
 tests fall back to `nvidia-5703.schemadb.bin` in the working directory
@@ -225,8 +230,11 @@ needed (`test/meson.build:1-4`).
 The NST gateway on the BMC (`nst-gateway-openbmc`), the Redfish NST
 resource in bmcweb that writes the settings object, the producer-side
 changes in nsmd and pldmd (setting the two record fields, `describeDevice`,
-`registerKnob`), the D-Bus interface definitions in
-phosphor-dbus-interfaces, and knob persistence (a knob is a one-shot write;
+`registerKnob`, publishing the read-out objects from `onNstDeviceChanged`:
+dgx/bmc/nsmd!4317, dgx/bmc/pldm!3279; dgx/bmc/bmcweb!12048 reads them by
+interface), the D-Bus interface definitions in phosphor-dbus-interfaces
+(dgx/bmc/phosphor-dbus-interfaces!1923 drops
+`Producer`), and knob persistence (a knob is a one-shot write;
 the mode is part of the catalog name, `types.hpp:86-98`).
 
 ## Lifecycle states
@@ -260,7 +268,7 @@ probe batch is open at a time until a Dispatch succeeds (`workerDrain
 |---|---|---|
 | held | declared with an empty identity; keyed by anchor path | `registerKnob :2686-2706` (`knobs_held`) |
 | bound, announced | in the knob table and in the device's manifest | first record of the anchor with an identity (`bindKnobsOnAnchorLocked :1120`) or a declaration with an identity (`mapKnobLocked :2725`), then `workerRegisterKnob :2833` (log `knob announced ...`) |
-| bound, not announced | known to the D-Bus read-out, never on the wire; its setter never runs | catalog `announce == false` (`:2840-2848`, log `registered, not announced`) |
+| bound, not announced | known to the catalog, absent from the read-out, never on the wire; its setter never runs | catalog `announce == false` (`:2840-2848`, log `registered, not announced`) |
 | busy | one request in flight | `onRequest :397-412`; a second request is refused with `Failed` and logged (`nst_knobs.cpp:401-407`) |
 | free again | | the setter's `done()` with the matching generation (`release :512-520`); a timeout does not free it (`:479-482`) |
 | rebound | identity of the anchor changed | `bindKnobsOnAnchorLocked :1134-1149`: the old identity is un-announced first (`mapKnobLocked :2731-2746`) |
@@ -288,7 +296,7 @@ probe batch is open at a time until a Dispatch succeeds (`workerDrain
 | the setter does not call `done()` in time | the controller gets `FAILED` (Timeout maps to FAILED, `toActuationStatus :143`), counted `knobs.timeouts`; the knob stays busy until the real `done()` | `kApplyTimeout` 10 s (`tal_nst.hpp:799`) | `nst_knobs.cpp:470-482`, test `TimeoutKeepsKnobBusyUntilDone` |
 | the setter throws, or the post to the producer's loop throws | the request fails and the knob is freed | | `nst_knobs.cpp:446-468` |
 | a manifest send fails | counted `Manifest`; the next trigger sends again | | `workerManifestNow :2563-2588` |
-| the D-Bus read-out cannot attach | warning; streaming unaffected | | `attachDeviceObjects :3155-3173` |
+| the read-out subscriber's `post` throws | counted `readout_post_failed`, one warning line per publish; the device is reported again at the next change; streaming unaffected | | `publishReadouts` |
 | catalog file missing | module inactive, every registration `unmapped`, daemon unaffected | | `:387-391`, `:1709` |
 | worker thread cannot be created | `namespaceInit` returns false, state back to `Unloaded`, log `worker not started` | | `:454-462` |
 | anything thrown inside a producer-thread call | caught, counted `caller_exceptions`, the call returns normally | | `contained :783-795` |
@@ -303,8 +311,8 @@ rate-limited.
 |---|---|
 | meson option | `nst` (feature, default `auto`: the module is built when libnst and flatc are found; `enabled` makes their absence a configure error; `disabled` never) (`meson_options.txt:40-45`, `meson.build:19-34`) |
 | compile definition | `ENABLE_NST` is defined for the whole library when the module is in; producers use their own guard |
-| dependencies | libnst (`nst_api.h`, transport, schema database loader), OpenSSL (SHA-256 of the identity), flatc (compiles the catalog to the schema database), phosphor-dbus-interfaces with `xyz.openbmc_project.Telemetry.Nst` (settings and read-out) |
-| public NST types | `lib/include/nst/types.hpp`, namespace `tal::nst`, installed as `<nst/types.hpp>`: the types the generated header is written in (Definition, SchemaInfo, DefinitionRow, KnobType, KnobDefinition) and the parameter types of the NST calls (DeviceInfo, KnobMeta, KnobApply, KnobDone, KnobStatus, LoopPost); tal.hpp defines no NST type, only the calls |
+| dependencies | libnst (`nst_api.h`, transport, schema database loader), OpenSSL (SHA-256 of the identity), flatc (compiles the catalog to the schema database), sdbusplus and sdeventplus (the settings read on the worker's own connection, the worker loop); no phosphor-dbus-interfaces: the settings interface is addressed by name (`nst_settings.hpp:33-35`) and the module serves no object |
+| public NST types | `lib/include/nst/types.hpp`, namespace `tal::nst`, installed as `<nst/types.hpp>`: the types the generated header is written in (Definition, SchemaInfo, DefinitionRow, KnobType, KnobDefinition) the parameter types of the NST calls (DeviceInfo, KnobMeta, KnobApply, KnobDone, KnobStatus, LoopPost) and the read-out types (DeviceReadout, KnobReadout, DeviceReadoutChanged); tal.hpp defines no NST type, only the calls |
 | generated at build | `lib/gen/nst/definitions.hpp` (the constants a producer includes as `<nst/definitions.hpp>`, installed to `/usr/include/nst`), `nvidia-5703.schemadb.bin` and its `.revision` sidecar, `sensor-manifest.static.json` (`lib/gen/nst/meson.build`) |
 | schema database path | `-Dnst-catalogue=<path>`, default `/usr/share/nst/schemas/nvidia-5703.schemadb.bin` (`meson_options.txt:46-51`, `NST_CATALOGUE_PATH :66-68`). The worker reads it after `namespaceInit` has returned (`:380-381`, `workerLoadCatalogue :1533`); records and registrations arriving meanwhile are held and mapped once it is in (`:1196-1220`); without it the module is inactive and logs `schema database ... not loaded` (`:1709`) |
 | producer build | the producer compiles with `<nst/definitions.hpp>` from a nvidia-tal built with NST; its own meson gates the NST code on that header |
@@ -317,7 +325,7 @@ not compiled and every NST call is a no-op.
 
 The module reads one settings object and nothing else:
 `xyz.openbmc_project.Settings`, path `/xyz/openbmc_project/telemetry/nst`,
-interface `xyz.openbmc_project.Telemetry.Nst` (`nst_settings.hpp:33-35`),
+interface `com.nvidia.Telemetry.Nst` (`nst_settings.hpp:33-35`),
 through one asynchronous `Properties.GetAll` and one `PropertiesChanged`
 match that re-reads it (`nst_settings.cpp:27-75`). The first read happens
 once the library is up (`:451`); an error keeps the current configuration
@@ -390,8 +398,9 @@ test `SameIdentityUnderAnotherSchemaIsRefusedByTheWorker`). Two devices
 with equal hashes would collide, so the second claim is refused
 (`DeviceIdRegistry::claim` `nst_identity.cpp:42-50`, counter
 `identity_refused`, log `device identity collides with another device`
-`:686-690`). The D-Bus read-out (below) exposes the URN as the object name
-and the identity text is visible only in the module's log lines.
+`:686-690`). The read-out (below) carries both: the URN as
+`deviceUuidv8` and the identity text as `identity`, the producer's own
+key for the device.
 
 Consequence: until a producer describes the device, the module sends the
 identity text as `DeviceDetail.id` (`initialDetail` `nst_detail.cpp:21-40`).
@@ -498,20 +507,19 @@ corrected manifest when they do (on VR: the CPU, whose Model and serial the
 device reports some seconds after the producer starts). Holding the
 announcement until the device is described is not implemented and not
 needed for VR. While the library is inactive a manifest is not sent
-(`:2568-2571`); the D-Bus read-out is refreshed regardless (`:2567`).
+(`:2568-2571`); the read-out is published regardless (`:2567`).
 
 ### The module's own D-Bus activity
 
-Exactly:
-
-- the settings read (`lib/nst/nst_settings.cpp:27-75`): one asynchronous
-  `Properties.GetAll` of the NST settings object and one `PropertiesChanged`
-  match on it that re-triggers the read;
-- the served read-out objects ("D-Bus read-out" below) on the module's own
-  connection (`nst_device_objects.cpp:38-50`).
+Exactly one thing: the settings read (`lib/nst/nst_settings.cpp:27-75`),
+one asynchronous `Properties.GetAll` of the NST settings object and one
+`PropertiesChanged` match on it that re-triggers the read, on the worker's
+own connection.
 
 Nothing else: no D-Bus read for any device, no method call to any other
-service, no other match (test `NoDbusReadIsIssuedForAnyDevice`). A record's
+service, no other match, no object served (the producer publishes the
+read-out it is handed, "Device read-out" below) (test
+`NoDbusReadIsIssuedForAnyDevice`). A record's
 `associatedEntityPath` is not used for the detail (`updateTelemetry
 :873-878` ignores it).
 
@@ -541,6 +549,8 @@ counter `caller_exceptions`).
 | `registerKnob(devicePath, interface, propName, KnobMeta{definition, identity, anchorPath}, apply, post) noexcept` | once per writable value, at its creation; the key is the real D-Bus property the knob's write changes ("Producer: knobs") | announces the knob (held until the identity is known), runs `apply` through `post` on the producer's loop on each request (`:2664`, `nst_knobs.cpp:369`); false = refused, counted and logged by reason ("Errors and recovery") | `KnobMeta::definition`: "Sensor and knob identity"; `::identity`, `::anchorPath`: "Producer: knobs" |
 | `unregisterTelemetry(devicePath, interface, propName) noexcept` | a sensor object is destroyed | withdraws the key; the device goes when its last sensor and knob are gone (`:797`, `workerRemoveDevice :1973`) | – |
 | `unregisterKnob(devicePath, interface, propName) noexcept` | a knob object is destroyed | withdraws the knob (`:2788`) | – |
+| `nstDevices() noexcept`, `nstDevice(identity) noexcept` | whenever the producer wants the read-out (any thread) | snapshot of every device with a registration: identity, schema id, URN, detail as sent, catalog revision, sorted sensor ids, announced knobs (`readoutsLocked`) | `DeviceReadout`, `KnobReadout`: "Device read-out" |
+| `onNstDeviceChanged(cb, post) noexcept` | once, after `namespaceInit`, when the producer can publish | stores the one subscriber and replays every current device; afterwards one callback per changed device through `post`, `removed` on the last withdrawal (`publishReadouts`) | `DeviceReadoutChanged`: "Device read-out" |
 
 This is the whole producer-facing API. Registration of a value has no
 call: it happens at the value's first sight. `NstModule::registerTelemetry`
@@ -601,10 +611,11 @@ D-Bus triple of the producer: the property of the knob's object whose value
 the knob's write changes (nsmd: `Control.Power.Persistency`
 `PersistentPowerLimit` for a persistent power limit, `OneShotPowerLimit` for
 a one-shot one; pldmd: the effecter's `Control.Power.Cap` `PowerCap`), never
-a synthetic name. The module never reads the key; it names the knob in the
-D-Bus read-out and in log lines. A knob key may equal a telemetry record
-key: knobs (`knobRegs_`) and telemetry registrations (`registry_`) are
-separate maps, and `deviceViews` lists the two separately. `identity` may be empty at declaration (a producer may
+a synthetic name. The module never reads the key; it names the knob in
+log lines (the read-out carries the catalog knob name, not the key). A
+knob key may equal a telemetry record key: knobs (`knobRegs_`) and
+telemetry registrations (`registry_`) are separate maps, and the read-out
+lists the two separately (`sensorIds`, `knobs`). `identity` may be empty at declaration (a producer may
 declare knobs from static configuration, before the device is discovered):
 the knob is then held until a record of its anchor carries the identity
 (`:2689-2709`). `anchorPath` is the object path whose fed records carry
@@ -650,15 +661,15 @@ it; the names are the ones in `statistics()` (`:1364-1420`). The paths to
 look for: first sight `nst.first_sight_registered`, rebind
 `nst.rebinds`, refusals `nst.identity_refused`, `nst.duplicate_identity`,
 `nst.registrations_refused_permanent`, `nst.unmapped`, detail
-`nst.detail_updates`, failures `nst.failures`, read-out refreshes
-`nst.devices.updates`. Log lines (all prefixed `NST:`), in the order they
+`nst.detail_updates`, failures `nst.failures`, read-out
+`nst.readout_updates`, `nst.readout_callbacks`,
+`nst.readout_post_failed`. Log lines (all prefixed `NST:`), in the order they
 appear on a healthy start:
 
 - `schema database <path> loaded for <proc> (catalog <rev>, <n> schemas
   in this build); <k> registrations held during the read` (`:1699`), then
-  `libnst <ver> ready for <proc>, inactive` (`:442`), then `device
-  read-out published as <name> under <path>`
-  (`nst_device_objects.cpp:48`), then `config applied: ...` (`:2539`);
+  `libnst <ver> ready for <proc>, inactive` (`:442`), then `config
+  applied: ...` (`:2539`);
 - `device <identity> registered as <schema> (schema 0x.., device 0x..)`
   at the first value of a device (`:1815`); `sensor <name> registered
   (schema 0x.., sensor <id>)` per value, at debug level (`:1887`, not shown
@@ -668,6 +679,9 @@ appear on a healthy start:
   the bind is silent and shows in the first manifest);
 - `knob announced <path> <prop> as <name> (type <n>)` per knob (`:2877`),
   or `knob <path> <prop> (<name>) registered, not announced` (`:2844`);
+- `read-out subscriber replaced: one subscriber per process, ...` when a
+  second `onNstDeviceChanged` call replaces the first; `read-out
+  subscription cleared` on an empty callback (`onNstDeviceChanged`);
 - once a minute, `producer batches <n>: <=100us ..., max ... us`
   (`reportBatchTimes :985`).
 
@@ -682,8 +696,11 @@ builds), `<n> consecutive failures, streaming suspended, recovery in <s> s`
 to 300 s, "Errors and recovery"), `re-armed after <n> consecutive failures`
 (`:2551`), `knob <path> <prop> request refused: an earlier request is still
 running` (`nst_knobs.cpp:404`), `endpoint '...' rejected: only numeric
-udp://host:port` (`:2438`). The D-Bus read-out ("Inside the module") shows
-per device the URN, the detail as sent and the live registrations.
+udp://host:port` (`:2438`), `read-out: <n> change callback(s) not posted
+to the producer's loop: ...` (`publishReadouts`, the producer's `post`
+threw). The read-out ("Inside the module") shows per device the URN, the
+detail as sent and the live registrations, on the producer's D-Bus objects
+or through `nstDevices()`.
 
 ## Compatibility
 
@@ -697,9 +714,11 @@ per device the URN, the detail as sent and the live registrations.
   logs a mismatch (`checkRevisionLocked :1059-1081`), and the offset/name
   guard refuses a value whose row moved (`:662-677`). Hot-swapping one of
   the two is detected, not silently wrong.
-- The `SerialNumber` property of the read-out is detected on the generated
-  binding (`nst_device_objects.cpp:13-23`), so the module builds against
-  phosphor-dbus-interfaces before and after that property was added.
+- nvidia-tal no longer depends on phosphor-dbus-interfaces: the
+  read-out is a library API, and the `Telemetry.Nst.Device` binding is
+  compiled by the producer that publishes it. A producer that does not subscribe publishes nothing; the
+  module-served objects under `/xyz/openbmc_project/telemetry/nst/devices`
+  and the `xyz.openbmc_project.Telemetry.Zapp.<process>` name are gone.
 
 ## Tests
 
@@ -707,7 +726,10 @@ per device the URN, the detail as sent and the live registrations.
 above): `nst_module_test` (the record state machine, describe before and
 after the bind, the per-schema serial rule, held and bound knobs through
 the module, failure and recovery over a fake library, settings over a fake
-source, the statistics snapshot, the absence of any device D-Bus read),
+source, the statistics snapshot, the absence of any device D-Bus read, the
+read-out snapshot, replay, coalescing, removal and threading through a
+recording `post`), `lib/test/tal_utest.cpp` (the three read-out calls on
+the aggregator before and after `namespaceInit`),
 `nst_knobs_test` (the knob core driven from a second thread) and
 `nst_settings_test` (the reply parser and the endpoint composition) and
 `nst_wire_schema_test` (the wire-schema guard over the real library, see
@@ -795,32 +817,71 @@ tries again. The producer's compiled-in catalog revision rides on the
 database (`revision_mismatch`, logged once); the offset/name guard stays the
 hard stop.
 
-### D-Bus read-out
+### Device read-out
 
-One object per device under `/xyz/openbmc_project/telemetry/nst/devices`
-on the module's own connection, service
-`xyz.openbmc_project.Telemetry.Nst.<process>`, object name the URN with
-`-` written as `_` (`nst_device_objects.hpp:26-33`, `pathOf :31-36`);
-interfaces `Telemetry.Nst.Device` and `.Registration`. Properties
-(`nst_device_objects.cpp:96-112`): `SchemaId`, `DeviceUUIDv8` (the URN),
-`HardwareUUID` = `DeviceDetail.id` (on VR: GPU, the Chassis UUID; CPU, the
-serial; a device not yet described, its identity text), `SerialNumber` =
-`DeviceDetail.serial_number`, `Producer`, `CatalogueRevision`, `SensorIds`
-and `Knobs` (the live registrations). Objects appear with the first
-registration of a device and go with the last; every manifest-changing
-event refreshes them (`refreshDeviceObjects :3175`, counter
-`nst.devices.updates`). The `SerialNumber` setter is detected on the
-generated binding, so the module builds with phosphor-dbus-interfaces
-before and after the property landed.
+The module serves nothing on D-Bus. It exposes what it has registered per
+device as a read API, and the producer publishes it on its own service
+and tree, next to its inventory and sensor objects (nsmd: the interface
+on the device's inventory object, served by `xyz.openbmc_project.NSM`;
+pldmd: the CPU's inventory object, or
+`/xyz/openbmc_project/telemetry/nst/devices/<uuidv8 with - as _>` under
+`xyz.openbmc_project.PLDM`). bmcweb finds the objects by interface through
+the object mapper, any service, any path. The owning service names the
+producer; the interface has no `Producer` property. One interface,
+`com.nvidia.Telemetry.Nst.Device`: `SchemaId`, `DeviceUUIDv8`,
+`DeviceId`, `SensorIds`, `Knobs` (knob type and locator index per knob;
+the catalogue knob name stays in the module, for its journal lines).
+
+The API (`tal.hpp`; types in `nst/types.hpp`, namespace `tal::nst`):
+
+- `nstDevices()` and `nstDevice(identity)`: snapshots, any thread
+  (`readoutsLocked` under `mutex_`). One `DeviceReadout` per device with a
+  registration (a sensor in `registry_` or an announced knob in
+  `knobRegs_`): `identity` (the producer's own key), `schemaId`,
+  `deviceUuidv8` (the URN), `deviceId` = `DeviceDetail.id` as sent, the
+  join key to the device's Redfish resource (on VR: GPU, the Chassis UUID;
+  CPU, the serial; a device not yet described, its identity text; not the
+  URN's device_id), `serialNumber` = `DeviceDetail.serial_number` as sent
+  (empty for a schema that sends none), `catalogueRevision`, sorted
+  `sensorIds`, and `knobs` (announced knobs only: `type` as the spec
+  spells it, `locatorIndex` 0xFFFFFFFF, `name` the catalog knob name).
+  `schemaId`, `deviceUuidv8`, `deviceId`, `sensorIds` and `knobs` are the
+  properties of `Telemetry.Nst.Device`; `serialNumber` and
+  `catalogueRevision` the module knows but the producer does not publish.
+- `onNstDeviceChanged(cb, post)`: one subscriber per process. The worker
+  recomputes the readouts after every manifest-changing event (device or
+  sensor registered or removed, detail changed, knob announced or
+  withdrawn, catalog loaded), diffs them against what the subscriber was
+  last told and hands one callback per changed device to the producer's
+  `post`, removals first, outside `mutex_` (`publishReadouts`); the
+  callback runs on the producer's loop, never on the worker. A device
+  appearing yields one callback with complete lists: the sensor path
+  publishes after the 1 s manifest debounce, so a device's sensors fed in
+  one batch arrive together; a knob announced later is one more callback
+  with the full lists. `removed == true` carries the last readout
+  reported, so the producer finds its object by `identity`. On subscribe
+  the worker forgets what was told and replays every current device, in
+  order with later changes. A second call replaces the first subscriber
+  (one log line; a callback already handed to the old `post` still runs).
+  An empty `cb` or `post` clears the subscription. A `post` that throws is
+  counted (`nst.readout_post_failed`), logged, and the device is reported
+  again at the next change. Subscribe after `namespaceInit`: before it
+  there is no module to hold the subscription and the call is logged and
+  dropped. No callback is made during or after the module's shutdown; the
+  producer's objects go with its process.
+
+Counters: `nst.readout_updates` (recomputations), `nst.readout_callbacks`
+(callbacks handed to `post`), `nst.readout_post_failed` (STATISTICS.md).
 
 ### Threads
 
 Producer threads touch the registry under `mutex_`, the value queue under
 `queueMutex_` and the atomic `streamable` flag; `describeDevice` copies its
 strings under `mutex_` and posts one worker job. Everything else, every
-libnst call, every D-Bus call (settings, read-out) and every timer, runs
-on the module's worker thread; the knob setter runs on the producer's loop
-through the producer's `post` ("Architecture" above for the lock order). A
+libnst call, the settings read and every timer, runs on the module's
+worker thread; the knob setter and the read-out callbacks run on the
+producer's loop through the producer's `post` ("Architecture" above for
+the lock order). A
 blocking send, a slow settings service or a missing catalog therefore
 never stalls the producer's loop (tests
 `ProducerIsNeverBlockedOrThrownAtByALibraryThatMisbehaves`,

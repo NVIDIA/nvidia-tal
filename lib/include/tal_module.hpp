@@ -27,7 +27,9 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -127,6 +129,22 @@ class TelemetryHandler
     virtual void unregisterKnob(const std::string& /*devicePath*/,
                                 const std::string& /*interface*/,
                                 const std::string& /*propName*/) noexcept
+    {}
+
+    /** The device read-out (tal.hpp nstDevices, nstDevice,
+     *  onNstDeviceChanged). Modules that do not stream keep the defaults:
+     *  no device, no callback. */
+    virtual std::vector<tal::nst::DeviceReadout> nstDevices() const noexcept
+    {
+        return {};
+    }
+    virtual std::optional<tal::nst::DeviceReadout>
+        nstDevice(std::string_view /*identity*/) const noexcept
+    {
+        return std::nullopt;
+    }
+    virtual void onNstDeviceChanged(tal::nst::DeviceReadoutChanged /*cb*/,
+                                    tal::nst::LoopPost /*post*/) noexcept
     {}
 
     /** Module counters as flat `<module>.<name>` entries (snapshot, any

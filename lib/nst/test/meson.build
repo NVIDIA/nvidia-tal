@@ -11,7 +11,6 @@ nst_test_deps = [
     phosphor_logging_lib_dep,
     sdbusplus_dep,
     sdeventplus_dep,
-    pdi_dep,
     shmem,
     dependency('threads'),
 ]
@@ -28,7 +27,6 @@ nst_tests = {
         'nst_module_test.cpp',
         '../nst_module.cpp',
         '../nst_catalogue.cpp',
-        '../nst_device_objects.cpp',
         '../nst_detail.cpp',
         '../nst_identity.cpp',
         '../nst_knobs.cpp',

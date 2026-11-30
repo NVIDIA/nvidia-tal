@@ -9,12 +9,15 @@
 // datagrams are then walked by an independent FlatBuffers reader written here
 // (hand-written slot numbers, union tags and widths; zapp_generated.h is NOT
 // used, it would move with the library) and compared with the layout recorded
-// for the library pin (zapp main 97bb13ba; wire bytes unchanged since
-// 8118c782). Any difference means collectors built for the
+// first recorded at zapp main 8118c782 (the wire bytes and the API
+// fingerprint have not moved since). The library revision itself is not
+// recorded here: nvidia-tal takes libnst from the platform recipe, and a
+// recipe move needs no re-baseline unless the wire types changed; on a
+// mismatch the test prints the installed library's own version string
+// (::nst::Nst::Version()). Any difference means collectors built for the
 // previous generation would misread this producer, so every assertion fails
 // with the one sentence `changed()` builds. Re-baselining:
-// lib/nst/WIRE_TYPES.md
-// ("Wire-format change detection").
+// lib/nst/WIRE_TYPES.md ("Wire-format change detection").
 //
 // The file compiles against the API of the previous pin too (no INT64/UINT64
 // precision, uint64_t interval, no GPUMgmtUnits), so that against the wrong
@@ -29,7 +32,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -51,11 +56,26 @@
 namespace
 {
 
-// The library revision (zapp main) the API fingerprint was recorded from.
-constexpr std::string_view kLibraryPin = "97bb13ba";
-// The revision the vendored schema-database format files were copied from;
-// the format is unchanged at kLibraryPin (comments only).
+// The revision the vendored schema-database format files were copied from
+// (the format has not changed since; comments only).
 constexpr std::string_view kVendoredPin = "8118c782";
+
+/** The installed library's own version string (::nst::Nst::Version())
+ *  and, when the build passed it, the pkg-config version of the libnst the
+ *  test was linked against (NST_LIBNST_VERSION from meson). */
+std::string installedLibraryVersion()
+{
+    std::string v = "version ";
+    v += ::nst::Nst::Version();
+    const char* pkg = std::getenv("NST_LIBNST_VERSION");
+    if (pkg != nullptr && *pkg != '\0')
+    {
+        v += " (pkg-config ";
+        v += pkg;
+        v += ")";
+    }
+    return v;
+}
 
 std::string changed(std::string_view what)
 {
@@ -63,7 +83,9 @@ std::string changed(std::string_view what)
     s += what;
     s += "): collectors on the previous generation will misread this "
          "producer; re-baseline this test only after the NST spec revision "
-         "and the collector pin are confirmed (see lib/nst/WIRE_TYPES.md)";
+         "and the collector pin are confirmed (see lib/nst/WIRE_TYPES.md); "
+         "installed libnst ";
+    s += installedLibraryVersion();
     return s;
 }
 
@@ -143,14 +165,22 @@ struct Buf
                                     std::to_string(n) + " bytes");
         }
     }
+    /** A scalar at `off`, decoded from the wire's little-endian byte
+     *  order (FlatBuffers stores every scalar little-endian): the bytes are
+     *  reversed on a big-endian host before the bit_cast, so the reader
+     *  never depends on host byte order. */
     template <class T>
     T at(size_t off) const
     {
         static_assert(std::is_trivially_copyable_v<T>);
         need(off, sizeof(T));
-        T v;
-        std::memcpy(&v, p + off, sizeof(T));
-        return v;
+        std::array<uint8_t, sizeof(T)> bytes{};
+        std::memcpy(bytes.data(), p + off, sizeof(T));
+        if constexpr (std::endian::native == std::endian::big)
+        {
+            std::reverse(bytes.begin(), bytes.end());
+        }
+        return std::bit_cast<T>(bytes);
     }
 };
 
@@ -358,7 +388,7 @@ Frame parseFrame(const std::vector<uint8_t>& dgram)
 }
 
 // ---------------------------------------------------------------------------
-// Golden layout for zapp main 8118c782, unchanged at 97bb13ba (zapp.fbs,
+// Golden layout first recorded at zapp main 8118c782 (zapp.fbs,
 // namespace zapp.schema.v1). Slot numbers count every field, a union taking two
 // (type then value).
 // ---------------------------------------------------------------------------
@@ -473,8 +503,9 @@ constexpr uint16_t kJoules = 8;
 constexpr uint16_t kOemUnit = 255;
 constexpr int kPrecisionCount = 10;
 
-// Fingerprints (SHA-256, hex). API header extract recorded from libnst at
-// zapp main 97bb13ba: see apiExtract() below; print with
+// Fingerprints (SHA-256, hex). API header extract of the wire-facing
+// declarations, unchanged since zapp main 8118c782: see apiExtract() below;
+// print with
 //   NST_WIRE_DUMP=<file> ./nst_wire_schema_test --gtest_filter=*Fingerprint*
 constexpr std::string_view kApiFingerprint =
     "b401a18305702b5a5a2177f4017f4bfe517f617ac0e3ac30c8ffb67e34c2720c";
@@ -1402,8 +1433,9 @@ TEST(NstWireSchema, ApiHeaderFingerprint)
     ASSERT_TRUE(common.has_value()) << "nst_common.h not found under " << dir;
     const std::string extract = apiExtract(*api, *common);
     const std::string fp = sha256Hex(extract);
-    std::cout << "nst api fingerprint " << fp << " (pin " << kLibraryPin
-              << " expects " << golden::kApiFingerprint << ")\n";
+    std::cout << "nst api fingerprint " << fp << " (expects "
+              << golden::kApiFingerprint << "; installed libnst "
+              << installedLibraryVersion() << ")\n";
     const char* dump = std::getenv("NST_WIRE_DUMP");
     if (dump != nullptr && *dump != '\0')
     {
@@ -1414,7 +1446,7 @@ TEST(NstWireSchema, ApiHeaderFingerprint)
                    extract.substr(extract.find("MISSING:"), 60));
     EXPECT_EQ(fp, golden::kApiFingerprint)
         << changed("installed nst_api.h/nst_common.h wire-facing "
-                   "declarations differ from the pin");
+                   "declarations differ from the recorded fingerprint");
 }
 
 // The vendored copies of libnst's schema-database format files must be the

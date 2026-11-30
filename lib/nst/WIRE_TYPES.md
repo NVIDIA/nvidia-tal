@@ -1,6 +1,6 @@
 # Wire type alignment of the NST module
 
-Reference of record: the libnst pin `97bb13ba` (zapp main; types first recorded at `5d3df0df`, 10 Nov 2026):
+Reference of record: the libnst the platform recipe installs (zapp main; types first recorded at `5d3df0df`, 10 Nov 2026; layout unchanged since `8118c782`):
 `nst_api.h` (library API), `api/flatbuffer/telemetry/v1/zapp.fbs` (wire
 schema, normative for structure) and `zapp-spec.rst` (behavior). Where the
 `.rst` prose and the `.fbs` disagree, the `.fbs` plus `nst_api.h` at the pin
@@ -145,8 +145,12 @@ library the way the module does, with a UDP socket on 127.0.0.1 as the
 endpoint, receives the datagrams and walks them with its own FlatBuffers
 reader (hand-written slot numbers, union tags and widths; it never includes
 `zapp_generated.h`, which would move with the library). The constants it
-compares with are recorded for zapp main `8118c782` (wire bytes unchanged at
-the libnst pin `97bb13ba`, whose API fingerprint the test carries). Every
+compares with were recorded at zapp main `8118c782` and have not moved
+since; the test carries the API fingerprint of those declarations, not a
+library revision name: nvidia-tal takes libnst from the platform recipe, so
+a recipe move needs no re-baseline unless the wire types changed, and on a
+mismatch the test prints the installed library's own version string
+(`::nst::Nst::Version()`). Every
 assertion fails with one sentence:
 
 > libnst wire schema changed (<what>): collectors on the previous generation
@@ -167,7 +171,7 @@ and (2) the collector pin that decodes the new layout is confirmed. Then:
    names the element that moved.
 2. Update the `golden::` constants in the test for the elements that moved
    (slot numbers, union tags, widths, enumerator values) from the new
-   `zapp.fbs`, and `kLibraryPin`.
+   `zapp.fbs`.
 3. API fingerprint: the test always prints
    `nst api fingerprint <sha256>`; copy the printed value into
    `golden::kApiFingerprint`. To see what it hashes:
@@ -180,8 +184,8 @@ and (2) the collector pin that decodes the new layout is confirmed. Then:
    `PROVENANCE.md` and `kVendoredPin`, and put
    `sha256sum catalogue/tools/libzapp/schema_db.fbs catalogue/tools/libzapp/zapp-manifest.schema.json`
    into `golden::kSchemaDbFbsSha` / `golden::kManifestJsonSchemaSha`.
-5. Update the pin everywhere this file names it, the table below and
-   README.md "Wire-schema guard".
+5. Update the revision this file names as the layout's origin, the table
+   below and README.md "Wire-schema guard".
 
 ### Inventory
 

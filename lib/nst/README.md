@@ -772,8 +772,9 @@ producers put on the wire. It runs the real library over a loopback UDP
 socket, decodes the manifest and readings datagrams with its own FlatBuffers
 reader and compares the layout (container header, payload ids, table slots,
 union tags, field widths, enumerator values, the UUIDv8 bits in the URN)
-with the layout recorded for zapp main `8118c782` (unchanged at the libnst
-pin `97bb13ba`); it also fingerprints
+with the layout recorded for zapp main `8118c782` (unchanged since; the
+test names no library revision, it prints the installed library's version
+on a mismatch); it also fingerprints
 the installed API header and the vendored schema-database files, and checks
 that the pinned library loads the schema database this build generated.
 

@@ -912,14 +912,48 @@ TEST_F(KnobsTest, DoneOfAnEarlierRegistrationDoesNotFreeTheNewKnob)
     EXPECT_EQ(f.get(), ::nst::ActuationStatus::FAILED); // timed out
     EXPECT_EQ(registry.counters().timeouts, 1u);
     registry.unregisterKnob(kKey);
-    ASSERT_EQ(KnobRegistration::Ok,
-              registry.registerKnob(kKey, gpuMeta(), device,
-                                    [](float, Done d) { d(Status::Ok); }));
+    Done fresh;
+    ASSERT_EQ(
+        KnobRegistration::Ok,
+        registry.registerKnob(kKey, gpuMeta(), device, [&](float, Done d) {
+        std::lock_guard<std::mutex> lock(mu);
+        fresh = std::move(d);
+    }));
+    // The replacement's own request is in flight when the old Done runs:
+    // an old Done that wrongly freed the replacement would show here.
+    auto g = request(makeLocator(gpuMeta()), 90.0f);
+    loop.runUntil([&] {
+        std::lock_guard<std::mutex> lock(mu);
+        return static_cast<bool>(fresh);
+    });
     {
         std::lock_guard<std::mutex> lock(mu);
         late(Status::Ok); // ignored: another generation holds the key
     }
-    auto g = request(makeLocator(gpuMeta()), 90.0f);
+    loop.runUntil([&] { return loop.pending() == 0; });
+    EXPECT_FALSE(ready(g));
+    // Still busy with its own request: a third request is refused.
+    auto h = request(makeLocator(gpuMeta()), 80.0f);
+    ASSERT_EQ(h.wait_for(1000ms), std::future_status::ready);
+    EXPECT_EQ(h.get(), ::nst::ActuationStatus::FAILED);
+    EXPECT_EQ(registry.counters().refusedBusy, 1u);
+    // Its own Done completes it, and the knob answers again.
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        fresh(Status::Ok);
+        fresh = Done{}; // the next request hands over a new one
+    }
     loop.runUntil([&] { return ready(g); });
     EXPECT_EQ(g.get(), ::nst::ActuationStatus::OK);
+    auto again = request(makeLocator(gpuMeta()), 70.0f);
+    loop.runUntil([&] {
+        std::lock_guard<std::mutex> lock(mu);
+        return static_cast<bool>(fresh);
+    });
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        fresh(Status::Ok);
+    }
+    loop.runUntil([&] { return ready(again); });
+    EXPECT_EQ(again.get(), ::nst::ActuationStatus::OK);
 }

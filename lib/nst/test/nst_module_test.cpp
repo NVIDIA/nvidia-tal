@@ -196,12 +196,24 @@ struct FakeNst : ::nst::Nst
     std::atomic<int> acquireHangMs{0};
     std::atomic<int> addValueHangMs{0};
     std::atomic<int> dispatchHangMs{0};
-    static void hang(const std::atomic<int>& ms)
+    // Deterministic hang: while `hold` is set every hanging call site
+    // blocks (on the worker) until the test clears it; `inHang` counts the
+    // calls inside a hang, so a test can see the worker is blocked in the
+    // library without a clock.
+    std::atomic<bool> hold{false};
+    std::atomic<unsigned> inHang{0};
+    void hang(const std::atomic<int>& ms)
     {
+        ++inHang;
         if (const int n = ms.load(); n > 0)
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(n));
         }
+        while (hold)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        --inHang;
     }
     std::atomic<uint64_t> dispatches{0};
     std::atomic<uint64_t> manifests{0};
@@ -366,7 +378,7 @@ struct FakeNst : ::nst::Nst
     {
         owner.onAcquire();
     }
-    FakeNst::hang(owner.acquireHangMs);
+    owner.hang(owner.acquireHangMs);
     if (owner.acquireThrows)
     {
         throw std::runtime_error("AcquireReading refused");
@@ -390,7 +402,7 @@ void FakeDevice::ReleaseReading(::nst::Reading*)
 
 void FakeDevice::AddSensor(::nst::SensorInfo info)
 {
-    FakeNst::hang(owner.addSensorHangMs);
+    owner.hang(owner.addSensorHangMs);
     if (owner.addSensorThrows)
     {
         throw std::runtime_error("AddSensor refused");
@@ -412,7 +424,7 @@ void FakeDevice::RemoveSensor(int32_t)
 void FakeReading::AddValue(Precision)
 {
     ++owner.adds;
-    FakeNst::hang(owner.addValueHangMs);
+    owner.hang(owner.addValueHangMs);
     if (owner.addValueThrows)
     {
         throw std::runtime_error("AddValue refused");
@@ -605,6 +617,73 @@ static bool
     return true;
 }
 
+/** Stops and joins a test's helper thread when the scope ends, so a failed
+ *  ASSERT (which returns from the test body) never leaves a joinable
+ *  std::thread behind: its destructor would call std::terminate and take
+ *  the whole test binary down. */
+struct StopJoin
+{
+    std::atomic<bool>& stop;
+    std::thread& thread;
+    ~StopJoin()
+    {
+        stop = true;
+        if (thread.joinable())
+        {
+            thread.join();
+        }
+    }
+};
+
+/** Clears a hold flag when the scope ends, so a failed ASSERT while the
+ *  worker is held in the fake never leaves it held for the module's
+ *  destructor to join against. */
+struct ClearOnExit
+{
+    std::atomic<bool>& flag;
+    ~ClearOnExit()
+    {
+        flag = false;
+    }
+};
+
+/** Run the worker's queue to the end: true once every job posted so far
+ *  ran. The flag the job sets is shared with it, so a job that runs after
+ *  a timeout (the test has given up and returned) writes into live memory,
+ *  never into a destroyed local. */
+static bool
+    drained(NstModule& m,
+            std::chrono::milliseconds timeout = std::chrono::milliseconds(3000))
+{
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    m.postForTest([done] { *done = true; });
+    return waitFor([done] { return done->load(); }, timeout);
+}
+
+/** A gate a test-supplied loader waits behind, so the test can act while
+ *  the worker is inside the catalog read. It opens when the test says so
+ *  and, failing that, when its scope ends: declared after the module it
+ *  gates, it is destroyed first, so a failed ASSERT never leaves the
+ *  worker blocked in wait() for the module's destructor to join. */
+struct Gate
+{
+    std::promise<void> promise;
+    std::shared_future<void> released = promise.get_future().share();
+    bool opened = false;
+    void open()
+    {
+        if (!opened)
+        {
+            opened = true;
+            promise.set_value();
+        }
+    }
+    ~Gate()
+    {
+        open();
+    }
+};
+
 /** namespaceInit returns before the worker has read the catalog; the
  *  tests below register against a loaded catalog, so wait for the read. */
 static bool initLoaded(NstModule& m, const char* process)
@@ -709,10 +788,10 @@ TEST(NstModule, InitReturnsBeforeTheCatalogueIsReadAndMapsHeldRegistrations)
     ASSERT_TRUE(initLoaded(reference, "nsmd"));
     const SensorMeta meta = gpuMeta(reference,
                                     "c6064bff-8abc-438e-9652-08b2d5e993c9");
-    std::promise<void> release;
-    std::shared_future<void> released = release.get_future().share();
     NstModule m(kCatalogue);
-    m.setCatalogueLoaderForTest([released](const std::filesystem::path& p) {
+    Gate gate; // after the module: destroyed first
+    m.setCatalogueLoaderForTest(
+        [released = gate.released](const std::filesystem::path& p) {
         released.wait();
         return ::nst::SchemaDatabase::Load(p.string());
     });
@@ -730,7 +809,7 @@ TEST(NstModule, InitReturnsBeforeTheCatalogueIsReadAndMapsHeldRegistrations)
     EXPECT_EQ(m.counters().acceptedBeforeCatalogue, 2u);
     EXPECT_EQ(m.counters().registered, 0u);
     EXPECT_FALSE(m.registration({"/gpu0", "i", "Value"}).has_value());
-    release.set_value();
+    gate.open();
     ASSERT_TRUE(waitFor([&] {
         return m.catalogueState() == NstModule::CatalogueState::Loaded;
     }));
@@ -1237,6 +1316,7 @@ TEST_F(SendFailure, SnapshotsAreConsistentWhileTheWorkerChangesThem)
             ++reads;
         }
     });
+    StopJoin joiner{stop, reader};
     for (int i = 0; i < 60; ++i)
     {
         m.applyConfig(i % 2 == 0, "udp://127.0.0.1:5000");
@@ -1272,10 +1352,9 @@ TEST(NstModuleState, KnobCountersAreReadableDuringStartup)
             }
         }
     });
+    StopJoin joiner{stop, reader};
     ASSERT_TRUE(initLoaded(m, "nsmd"));
     ASSERT_TRUE(waitFor([&] { return seen.load() > 0; }));
-    stop = true;
-    reader.join();
 }
 
 // ------------------------------------------------------------ configuration
@@ -2319,9 +2398,7 @@ TEST(NstModuleRegistration, PermanentlyRefusedRegistrationIsNotRetried)
     m.applyConfig(true, "udp://127.0.0.1:5000");
     ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 1; }));
     m.runRecoveryNowForTest();
-    std::atomic<bool> settled{false};
-    m.postForTest([&] { settled = true; });
-    ASSERT_TRUE(waitFor([&] { return settled.load(); }));
+    ASSERT_TRUE(drained(m));
     EXPECT_EQ(m.counters().failures, 1u);
     EXPECT_EQ(m.counters().registrationsRefusedPermanent, 1u);
     EXPECT_EQ(m.counters().devices, 0u);
@@ -3131,9 +3208,7 @@ struct Feed : public ::testing::Test
     /** Run the worker's queue to the end (every job posted so far ran). */
     void settle()
     {
-        std::atomic<bool> done{false};
-        m.postForTest([&] { done = true; });
-        ASSERT_TRUE(waitFor([&] { return done.load(); }));
+        ASSERT_TRUE(drained(m));
     }
 
     void SetUp() override
@@ -3289,11 +3364,11 @@ TEST_F(Feed, IdentityChangeRebindsKeyAndRemovesTheEmptiedDevice)
 TEST(NstModuleFeed, FirstSightWhileCatalogueLoadingIsHeldWithItsValue)
 {
     FakeNst fake;
-    std::promise<void> release;
-    std::shared_future<void> released = release.get_future().share();
     NstModule m(kCatalogue);
+    Gate gate; // after the module: destroyed first
     m.setLibraryFactoryForTest(fake.factory());
-    m.setCatalogueLoaderForTest([released](const std::filesystem::path& p) {
+    m.setCatalogueLoaderForTest(
+        [released = gate.released](const std::filesystem::path& p) {
         released.wait();
         return ::nst::SchemaDatabase::Load(p.string());
     });
@@ -3310,7 +3385,7 @@ TEST(NstModuleFeed, FirstSightWhileCatalogueLoadingIsHeldWithItsValue)
     // Streaming is configured before the catalog is in: the held value
     // goes out once the sensor exists in the library.
     m.applyConfig(true, "udp://127.0.0.1:5000");
-    release.set_value();
+    gate.open();
     ASSERT_TRUE(waitFor([&] { return m.counters().dispatches == 1; }));
     const auto c = m.counters();
     EXPECT_EQ(c.firstSightRegistered, 1u);
@@ -4110,13 +4185,13 @@ TEST(Adversarial, ProducerIsNeverBlockedOrThrownAtByALibraryThatMisbehaves)
 {
     // The library throws, refuses and hangs (200 ms inside the call, on
     // the worker) while a producer feeds at full speed: no exception reaches
-    // the producer, no call waits anywhere near the hang, and the counters
-    // account for every record fed. Bound 50 ms: a quarter of the hang and
-    // three orders of magnitude above a batch's real cost (tens of
-    // microseconds of map work under the lock), so scheduling jitter on a
-    // loaded box has room while a producer waiting on the hang cannot pass.
+    // the producer, no call waits on the library, and the counters account
+    // for every record fed. The "never waits" proof is deterministic: with
+    // the fake holding the worker inside a library call, a producer call
+    // made from this thread returns while the worker is still held. The
+    // slowest call is recorded as a diagnostic, not asserted: a healthy
+    // thread can be descheduled for longer than any bound on a loaded box.
     constexpr int kHangMs = 200;
-    constexpr auto kBound = std::chrono::milliseconds(50);
     FakeNst fake; // before the module: outlives it
     NstModule m(kCatalogue);
     m.setLibraryFactoryForTest(fake.factory());
@@ -4154,6 +4229,18 @@ TEST(Adversarial, ProducerIsNeverBlockedOrThrownAtByALibraryThatMisbehaves)
     fake.acquireHangMs = kHangMs;
     fake.addValueHangMs = kHangMs;
     fake.dispatchHangMs = kHangMs;
+    // The worker is held inside the library; a producer call completes
+    // meanwhile and the worker is still inside when it returns.
+    fake.hold = true;
+    ClearOnExit unhold{fake.hold};
+    ASSERT_TRUE(waitFor([&] { return fake.inHang.load() > 0; }));
+    {
+        std::vector<tal::TelemetryData> batch{
+            record("/adv/k1", producer.defs[1], kGpu1, 1.0)};
+        m.updateAggregateTelemetry(batch);
+    }
+    EXPECT_GT(fake.inHang.load(), 0u);
+    fake.hold = false;
     phase(100);
     fake.addSensorHangMs = 0;
     fake.acquireHangMs = 0;
@@ -4164,19 +4251,16 @@ TEST(Adversarial, ProducerIsNeverBlockedOrThrownAtByALibraryThatMisbehaves)
 
     EXPECT_EQ(producer.exceptions, 0u);
     EXPECT_GT(producer.calls, 10u);
-    EXPECT_LT(producer.maxCall(), kBound)
-        << "slowest updateAggregateTelemetry: " << producer.maxCall().count()
-        << " ms over " << producer.calls << " calls";
+    RecordProperty("slowest_call_ms", producer.maxCall().count());
+    RecordProperty("calls", static_cast<int64_t>(producer.calls.load()));
     // Let the worker finish what the hang left queued (it may still be
     // inside a 200 ms sleep), then the module must be whole: every record
     // fed is accounted for, nothing was refused at registration, the
     // statistics snapshot is readable.
-    std::atomic<bool> settled{false};
-    m.postForTest([&] { settled = true; });
-    ASSERT_TRUE(
-        waitFor([&] { return settled.load(); }, std::chrono::seconds(5)));
+    ASSERT_TRUE(drained(m, std::chrono::seconds(5)));
     const auto c = m.counters();
-    EXPECT_EQ(recordOutcomes(c), producer.fed.load());
+    // + the one record fed from this thread while the worker was held
+    EXPECT_EQ(recordOutcomes(c), producer.fed.load() + 1u);
     EXPECT_EQ(c.duplicateIdentity + c.unmapped + c.identityRefused, 0u);
     EXPECT_EQ(c.callerExceptions, 0u);
     EXPECT_GE(c.registered, AdversarialProducer::kKeys);
@@ -4194,7 +4278,7 @@ TEST(Adversarial, ProducerIsNeverBlockedOrThrownAtByALibraryThatMisbehaves)
                   stats.at("nst.caller_exceptions") +
                   stats.at("nst.duplicate_identity") +
                   stats.at("nst.unmapped") + stats.at("nst.identity_refused"),
-              producer.fed.load());
+              producer.fed.load() + 1u);
     EXPECT_FALSE(readouts(m).empty());
     // The hang modes are off: the destructor's join completes below.
 }
@@ -4206,25 +4290,40 @@ TEST(Adversarial, BlockedLoggingNeverHoldsTheProducerLock)
     // registered, sensor registered, device described) goes through a sink
     // that blocks 150 ms. A producer feeding meanwhile must never wait on
     // one: its own refusal lines are composed under the lock and written
-    // after it, and the worker never logs under mutex_. Bound 50 ms, a
-    // third of one blocked line; the sink blocks fully for the first eight
-    // lines and briefly afterwards to keep the test short.
+    // after it, and the worker never logs under mutex_. The proof is
+    // deterministic: the sink holds the worker's first line until the test
+    // releases it, and a producer call from this thread returns while the
+    // worker is still inside the sink. The sink blocks fully for the first
+    // eight lines and briefly afterwards to keep the test short; the
+    // slowest producer call is recorded as a diagnostic, not asserted.
     constexpr auto kBlock = std::chrono::milliseconds(150);
-    constexpr auto kBound = std::chrono::milliseconds(50);
+    const std::thread::id testThread = std::this_thread::get_id();
+    std::atomic<bool> holdSink{true};
+    ClearOnExit unhold{holdSink};
+    std::atomic<unsigned> inSink{0};
     std::atomic<unsigned> sunk{0};
     std::atomic<unsigned> errors{0};
     LogSinkGuard guard([&](bool error, std::string_view) {
         const unsigned n = ++sunk;
         errors += error ? 1 : 0;
+        if (std::this_thread::get_id() != testThread)
+        {
+            ++inSink;
+            while (holdSink)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            --inSink;
+        }
         std::this_thread::sleep_for(n <= 8 ? kBlock
                                            : std::chrono::milliseconds(5));
     });
     FakeNst fake;
-    std::promise<void> release;
-    std::shared_future<void> released = release.get_future().share();
     NstModule m(kCatalogue);
+    Gate gate; // after the module: destroyed first
     m.setLibraryFactoryForTest(fake.factory());
-    m.setCatalogueLoaderForTest([released](const std::filesystem::path& p) {
+    m.setCatalogueLoaderForTest(
+        [released = gate.released](const std::filesystem::path& p) {
         released.wait();
         return ::nst::SchemaDatabase::Load(p.string());
     });
@@ -4240,7 +4339,14 @@ TEST(Adversarial, BlockedLoggingNeverHoldsTheProducerLock)
 
     AdversarialProducer producer(m);
     producer.start();
-    release.set_value(); // the worker loads, maps, logs (blocked)
+    gate.open(); // the worker loads, maps, logs (held in the sink)
+    ASSERT_TRUE(waitFor([&] { return inSink.load() > 0; }));
+    // The worker is inside a log line; a producer call from this thread
+    // completes meanwhile and the worker is still inside when it returns.
+    feed(m, record("/held/live", producer.defs[1], AdversarialProducer::kThird,
+                   1.0));
+    EXPECT_GT(inSink.load(), 0u);
+    holdSink = false;
     ASSERT_TRUE(waitFor([&] {
         return m.catalogueState() == NstModule::CatalogueState::Loaded;
     }, std::chrono::seconds(5)));
@@ -4260,17 +4366,15 @@ TEST(Adversarial, BlockedLoggingNeverHoldsTheProducerLock)
     EXPECT_EQ(errors, 0u); // the refusal is a warning, nothing failed
     EXPECT_EQ(producer.exceptions, 0u);
     EXPECT_GT(producer.calls, 10u);
-    EXPECT_LT(producer.maxCall(), kBound)
-        << "slowest updateAggregateTelemetry: " << producer.maxCall().count()
-        << " ms over " << producer.calls << " calls with the worker blocked "
-        << sunk << " times";
+    RecordProperty("slowest_call_ms", producer.maxCall().count());
+    RecordProperty("blocked_lines", static_cast<int64_t>(sunk.load()));
     const auto c = m.counters();
     EXPECT_EQ(c.unmapped, 1u); // the held registration, refused at the load
     EXPECT_EQ(c.callerExceptions, 0u);
     // + the bad registration: held (accepted_before_catalogue) and refused
-    // at the load (unmapped)
-    EXPECT_EQ(recordOutcomes(c), producer.fed.load() + 2u);
-    EXPECT_EQ(c.registered, AdversarialProducer::kKeys);
+    // at the load (unmapped), + the one record fed from this thread
+    EXPECT_EQ(recordOutcomes(c), producer.fed.load() + 3u);
+    EXPECT_EQ(c.registered, AdversarialProducer::kKeys + 1u);
 }
 
 // ------------------------------------------- knob refusals, one per reason
@@ -4663,9 +4767,10 @@ TEST_F(Feed, LastRegistrationWithdrawnYieldsARemovedCallback)
 
 TEST_F(Feed, CallbackIsHandedToPostOnTheWorkerAndRunsOnTheProducerLoop)
 {
-    std::thread::id worker;
-    m.postForTest([&] { worker = std::this_thread::get_id(); });
-    settle();
+    auto workerId = std::make_shared<std::atomic<std::thread::id>>();
+    m.postForTest([workerId] { *workerId = std::this_thread::get_id(); });
+    ASSERT_TRUE(drained(m));
+    const std::thread::id worker = workerId->load();
     ASSERT_NE(worker, std::this_thread::get_id());
     ReadoutSink sink;
     // the post probes the module lock: a post under mutex_ would hang here
@@ -4780,11 +4885,10 @@ TEST(NstModuleCatalogue, LoaderReturningNullIsMissingAndRefusesTheHeldKnob)
     // line names the cause, and a knob declared during the read is refused
     // for want of a catalogue once the read is over.
     ModuleLog log;
-    std::promise<void> release;
-    std::shared_future<void> released = release.get_future().share();
     NstModule m(kCatalogue);
+    Gate gate; // after the module: destroyed first
     m.setCatalogueLoaderForTest(
-        [released](const std::filesystem::path&)
+        [released = gate.released](const std::filesystem::path&)
             -> std::shared_ptr<const ::nst::SchemaDatabase> {
         released.wait();
         return nullptr;
@@ -4794,7 +4898,7 @@ TEST(NstModuleCatalogue, LoaderReturningNullIsMissingAndRefusesTheHeldKnob)
     EXPECT_TRUE(m.registerKnob("/gpu0", "i", "Cap", gpuKnob(), okApply(),
                                inlineLoop()));
     EXPECT_EQ(m.counters().acceptedBeforeCatalogue, 1u);
-    release.set_value();
+    gate.open();
     ASSERT_TRUE(waitFor([&] {
         return m.catalogueState() == NstModule::CatalogueState::Missing;
     }));
@@ -4813,11 +4917,11 @@ TEST(NstModuleCatalogue, KnobsDeclaredDuringTheReadAreMappedOnceItIsIn)
     // the later meta; a knob withdrawn before the read ends is never
     // mapped; the rest is mapped and announced once the catalog is in.
     FakeNst fake;
-    std::promise<void> release;
-    std::shared_future<void> released = release.get_future().share();
     NstModule m(kCatalogue);
+    Gate gate; // after the module: destroyed first
     m.setLibraryFactoryForTest(fake.factory());
-    m.setCatalogueLoaderForTest([released](const std::filesystem::path& p) {
+    m.setCatalogueLoaderForTest(
+        [released = gate.released](const std::filesystem::path& p) {
         released.wait();
         return ::nst::SchemaDatabase::Load(p.string());
     });
@@ -4832,7 +4936,7 @@ TEST(NstModuleCatalogue, KnobsDeclaredDuringTheReadAreMappedOnceItIsIn)
     m.unregisterKnob("/gpu0", "i", "Dropped");
     EXPECT_EQ(m.counters().acceptedBeforeCatalogue, 4u);
     EXPECT_EQ(m.counters().knobsRegistered, 0u);
-    release.set_value();
+    gate.open();
     ASSERT_TRUE(waitFor([&] {
         return m.catalogueState() == NstModule::CatalogueState::Loaded;
     }));
@@ -4982,10 +5086,14 @@ TEST_F(SendFailure, PendingValueTheLibraryRefusesResetsTheReadings)
 {
     // A value that arrives while the worker is still inside AddSensor is
     // kept for the reading; when the library then refuses it, the failure
-    // is counted like any AddValue failure and the readings are reset.
-    fake.addSensorHangMs = 300;
+    // is counted like any AddValue failure and the readings are reset. The
+    // fake holds the worker inside AddSensor until the value is in, so the
+    // pending state is established by coordination, not by a delay.
+    fake.hold = true;
+    ClearOnExit unhold{fake.hold};
     fake.addValueThrows = true;
     ASSERT_TRUE(m.registerTelemetry("/gpu1", "i", "Value", gpuMeta(m, kGpu1)));
+    ASSERT_TRUE(waitFor([&] { return fake.inHang.load() > 0; }));
     tal::TelemetryData d;
     d.devicePath = "/gpu1";
     d.interface = "i";
@@ -4996,6 +5104,7 @@ TEST_F(SendFailure, PendingValueTheLibraryRefusesResetsTheReadings)
     std::vector<tal::TelemetryData> batch{d};
     m.updateAggregateTelemetry(batch);
     EXPECT_EQ(m.counters().updatesNotReady, 1u);
+    fake.hold = false;
     // The failure is counted, then both readings are released by the reset.
     ASSERT_TRUE(waitFor([&] { return fake.releases >= 2; },
                         std::chrono::milliseconds(3000)));

@@ -17,14 +17,16 @@ Three files, each a superset of the previous, in the format NST uses (libnst sch
 
 ## How each kind of growth is done
 
-- **New group** (stage 2): append sensor types with a new group number; if the group is a repeated part, add one child device schema and reference it from each parent with a child id. Existing offsets do not move because the group number is the high part of the offset.
+- **New group** (stage 2): append sensor types with a new group number; if the group is a repeated part, add one child device schema and reference it from each parent with a child id. Existing offsets do not move because the ledger never reassigns an allocated offset (in the stage files, because the group number was the high part of the offset).
 - **New type in an existing group** (stage 3, thermal margin): append a type with the next type index in that group; devices that have it add one sensor.
-- **New sensors on a device** (stage 3): append sensors referencing existing types; the offset is group, type, instance, so a ninth DRAM temperature is instance 8 of the same type.
+- **New sensors on a device** (stage 3): append sensors referencing existing types; the offset is the next free number of that schema in the ledger (in the stage files it was computed as group, type, instance, so a ninth DRAM temperature was instance 8 of the same type).
 - **New device type**: a new device schema that references the common types; it brings new types only when none fits.
 - **Second producer for a type** (CPU temperature from pldmd and from the SMA): same type id, same offset rule; the identity resolver makes both land on one device id.
 - **Retire**: status retired on the sensor; the offset is never reused.
 
-## Id offset convention used here (proposed; the S28 decision is still open)
+## Id offset convention used in the stage files (historical; not how offsets are assigned)
+
+The stage files were written with a computed layout. The catalog does not use it: an offset is allocated by the merge tool from the append-only ledger `src/allocations.json` (next free number per schema, kept forever, never computed or hand-written; see README.md "Offsets"). The layout below only explains the numbers inside the three stage files.
 
 `offset = group << 16 | type << 8 | instance` for device-level sensors; a child instance gets `sensor_id_base = 0x40000000 | child_id << 24 | index << 16` and uses the same offsets inside, so sensor id = base + offset is unique within the device URN and the same quantity has the same low 16 bits on every device type.
 

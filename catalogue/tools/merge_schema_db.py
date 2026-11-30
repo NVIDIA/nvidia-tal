@@ -4,6 +4,7 @@
 append-only ledger.
 
 usage: merge_schema_db.py <src dir> <out libnst.json> <out nvidia.json> [--frozen-ledger]
+       merge_schema_db.py --check
 
 Sources (catalogue/src): sensor_types.json, devices/*.json, allocations.json (the ledger), revision.json.
 Rule: every sensor row and sensor type goes to libnst in full; of a knob row only `type` is a libnst (wire)
@@ -37,6 +38,22 @@ PLDM_UNITS = {0: 'None', 1: 'Unspecified', 2: 'DegreesC', 3: 'DegreesF', 4: 'Kel
 KNOB_TYPES = ('CPUPower', 'GPUPower', 'GPUWPS', 'FirmwareVersion')  # spec 1.5 14.6.2
 NAME = re.compile(r'^[a-z][a-z0-9_]*$')
 SCHEMA_VERSION = '1'  # DeviceDetail.model_version on the wire; constant, ids are append-only so nothing to version
+STATUSES = ('active', 'deferred', 'retired')  # README.md: status is written only for deferred or retired rows
+
+
+def wire_status(status):
+    """The libnst SensorStatus for a catalog row status; anything outside the documented vocabulary is refused.
+
+    >>> wire_status('active'), wire_status('deferred'), wire_status('retired')
+    ('active', 'retired', 'retired')
+    >>> wire_status('actve')
+    Traceback (most recent call last):
+    ...
+    ValueError: status 'actve' is not one of active, deferred, retired
+    """
+    if status not in STATUSES:
+        raise ValueError(f'status {status!r} is not one of {", ".join(STATUSES)}')
+    return 'active' if status == 'active' else 'retired'
 
 
 def period_ms(text):
@@ -48,6 +65,11 @@ def period_ms(text):
 
 
 def main():
+    if sys.argv[1:] == ['--check']:
+        import doctest
+        r = doctest.testmod()
+        print(f'self-check: {r.attempted} examples, {r.failed} failed')
+        return 1 if r.failed else 0
     src, out_lz, out_nv = sys.argv[1:4]
     frozen = '--frozen-ledger' in sys.argv[4:]
     errors = []
@@ -91,9 +113,12 @@ def main():
                 pm = period_ms(s['period'])
             except ValueError as ex:
                 errors.append(f"{name}/{s['name']}: {ex}"); continue
-            status = s.get('status', 'active')
+            try:
+                status = wire_status(s.get('status', 'active'))
+            except ValueError as ex:
+                errors.append(f"{name}/{s['name']}: {ex}"); continue
             out['Sensors'].append({'IdOffset': rec['offset'], 'SensorSpec': tid[s['type']], 'Name': s['name'], 'PeriodMs': pm,
-                                   'Description': s['description'], 'Status': 'active' if status == 'active' else 'retired'})
+                                   'Description': s['description'], 'Status': status})
         knobs = []
         kseen = set()
         for k in d.get('knobs', []):

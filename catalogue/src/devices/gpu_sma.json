@@ -1,0 +1,14 @@
+{
+ "name": "gpu_sma",
+ "class_id": 4,
+ "type": "SMA",
+ "description": "GPU module system management agent (NSM): its own die temperature. Source: NSM numeric sensors per the VR-NVL GPU SMA configuration.",
+ "sensors": [
+  {
+   "name": "die_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "Temperature, degrees C"
+  }
+ ]
+}

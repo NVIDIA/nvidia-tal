@@ -77,6 +77,17 @@ Parameters:
 - rc - Set this value to non zero for nan update.
 - associatedEntityPath - optional for other metrics. Required for platform environment metrics.
 
+The batched form, `updateAggregateTelemetry(std::vector<TelemetryData>&)`,
+carries the same fields per record plus two static facts for the NST
+streaming module (producer contract v3): `definition`, the generated
+catalog constant of the value (`tal::nst::<schema>::<sensor>`, null for a
+value that is not streamed), and `identity`, a view of the device position
+text the producer owns (`GPU_0`, `CPU_1`; empty until the device is
+discovered). A record that carries both
+registers itself with the NST module at its first sight; no registration
+call is needed in the producer. The shared-memory and SMBus modules read the
+named fields only. See `lib/nst/README.md`.
+
 #### Read telemetry
 This API returns all metric report definitions for a shared mem namespace others are skipped
 

@@ -16,6 +16,7 @@
  */
 
 #pragma once
+#include "tal.hpp"
 #include "utills.hpp"
 
 #include <shm_common.h>
@@ -25,7 +26,10 @@
 #include <cstdint>
 #include <functional>
 #include <iostream>
+#include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -35,6 +39,7 @@ enum class TalModule
 {
     Smbus,
     SharedMem,
+    Nst,
 };
 
 class TelemetryHandler
@@ -96,6 +101,70 @@ class TelemetryHandler
     {
         return {};
     };
+
+    /** Withdrawal of a streamed value (its sensor object is gone). A value
+     *  registers itself at its first sight in updateAggregateTelemetry;
+     *  modules that do not stream keep the default: nothing to do.
+     *  The four registration calls below are noexcept: they run on the
+     *  producer's loop, and nothing a module does may propagate into it
+     *  (a module contains and counts its own failures). */
+    virtual void unregisterTelemetry(const std::string& /*devicePath*/,
+                                     const std::string& /*interface*/,
+                                     const std::string& /*propName*/) noexcept
+    {}
+    /** The producer's device detail (tal.hpp tal::nst::DeviceInfo). Modules
+     * that do not stream keep the default: nothing stored. */
+    virtual void describeDevice(std::string_view /*identity*/,
+                                const tal::nst::DeviceInfo& /*info*/) noexcept
+    {}
+    virtual bool registerKnob(const std::string& /*devicePath*/,
+                              const std::string& /*interface*/,
+                              const std::string& /*propName*/,
+                              const tal::nst::KnobMeta& /*meta*/,
+                              tal::nst::KnobApply /*apply*/,
+                              tal::nst::LoopPost /*post*/) noexcept
+    {
+        return false;
+    }
+    virtual void unregisterKnob(const std::string& /*devicePath*/,
+                                const std::string& /*interface*/,
+                                const std::string& /*propName*/) noexcept
+    {}
+
+    /** The device read-out (tal.hpp nstDevices, nstDevice,
+     *  onNstDeviceChanged). Modules that do not stream keep the defaults:
+     *  no device, no callback. */
+    virtual std::vector<tal::nst::DeviceReadout> nstDevices() const noexcept
+    {
+        return {};
+    }
+    virtual std::optional<tal::nst::DeviceReadout>
+        nstDevice(std::string_view /*identity*/) const noexcept
+    {
+        return std::nullopt;
+    }
+    virtual void onNstDeviceChanged(tal::nst::DeviceReadoutChanged /*cb*/,
+                                    tal::nst::LoopPost /*post*/) noexcept
+    {}
+
+    /** The participant read-out (tal.hpp nstParticipant,
+     *  onNstParticipantChanged). Modules that do not take part in NST
+     *  keep the defaults: no read-out, no callback (not a participant). */
+    virtual std::optional<tal::nst::ParticipantReadout>
+        nstParticipant() const noexcept
+    {
+        return std::nullopt;
+    }
+    virtual void onNstParticipantChanged(tal::nst::ParticipantChanged /*cb*/,
+                                         tal::nst::LoopPost /*post*/) noexcept
+    {}
+
+    /** Module counters as flat `<module>.<name>` entries (snapshot, any
+     *  thread). Modules without counters keep the default: empty. */
+    virtual std::map<std::string, uint64_t> statistics() const
+    {
+        return {};
+    }
 
     virtual ~TelemetryHandler() = default;
 };

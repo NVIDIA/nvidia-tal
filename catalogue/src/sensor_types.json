@@ -1,0 +1,59 @@
+{
+ "comment": "Sensor type vocabulary: unit x kind, only the types a shipped device schema uses (add a type when the first sensor of that type is added). Every field is handed to libnst (SensorSpecs); ids are assigned in list order and are catalogue-internal. Removed candidates: COMMON_SENSOR_TYPES.md.",
+ "sensor_types": [
+  {
+   "name": "temperature",
+   "unit": {
+    "pldm": 2
+   },
+   "type": "float32",
+   "kind": "reading",
+   "description": "Temperature, degrees C"
+  },
+  {
+   "name": "temperature_limit",
+   "unit": {
+    "pldm": 2
+   },
+   "type": "float32",
+   "kind": "limit",
+   "description": "Temperature limit enforced by the device, degrees C"
+  },
+  {
+   "name": "temperature_margin",
+   "unit": {
+    "pldm": 2
+   },
+   "type": "float32",
+   "kind": "margin",
+   "description": "Margin to a thermal limit, degrees C"
+  },
+  {
+   "name": "power",
+   "unit": {
+    "pldm": 7
+   },
+   "type": "float32",
+   "kind": "reading",
+   "description": "Power, watts"
+  },
+  {
+   "name": "power_limit",
+   "unit": {
+    "pldm": 7
+   },
+   "type": "float32",
+   "kind": "limit",
+   "description": "Power limit, watts"
+  },
+  {
+   "name": "energy",
+   "unit": {
+    "pldm": 8
+   },
+   "type": "float64",
+   "kind": "counter",
+   "description": "Cumulative energy, joules (64-bit on the device)"
+  }
+ ]
+}

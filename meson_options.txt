@@ -37,3 +37,15 @@ option(
     description: 'Build nvidia-tal unit tests',
 )
 
+option(
+    'nst',
+    type: 'feature',
+    value: 'auto',
+    description: 'Build the NST streaming module: enabled needs libnst and flatc; auto (default) builds it when both are found, else leaves it out; disabled never',
+)
+option(
+    'nst-catalogue',
+    type: 'string',
+    value: '/usr/share/nst/schemas/nvidia-5703.schemadb.bin',
+    description: 'NST catalogue compiled to the libnst schema database (flatc) the module loads at init',
+)

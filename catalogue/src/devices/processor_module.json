@@ -1,0 +1,26 @@
+{
+ "name": "processor_module",
+ "class_id": 3,
+ "type": "Board",
+ "description": "Processor module board as reported by its SMA: the SMA die temperature and the board thermistors (external SMA, GPU VR). CPU quantities the SMA reads belong to the CPU schema.",
+ "sensors": [
+  {
+   "name": "sma_die_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "Temperature, degrees C"
+  },
+  {
+   "name": "external_sma_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "External SMA board thermistor, degrees C"
+  },
+  {
+   "name": "gpu_vr_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "GPU voltage regulator board thermistor, degrees C"
+  }
+ ]
+}

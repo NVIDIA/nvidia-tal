@@ -122,24 +122,18 @@ void TelemetryAggregator::updateAggregateTelemetry(
     return;
 }
 
-/** Run one registration call on every module; a module that throws is
- *  logged and skipped, so one module can never take the others down.
- *  Deliberately not a template: one instantiation keeps one catch site. */
+/** Run one registration call on every module. The hooks it runs are
+ *  noexcept by contract (tal_module.hpp: a module contains and counts its
+ *  own failures, nothing propagates into the producer's loop), so there is
+ *  no catch here: one could never run, and lib/test/tal_utest.cpp pins the
+ *  contract with static_asserts. Deliberately not a template: one
+ *  instantiation keeps one call site. */
 static void
-    forEachModule(const char* op, const std::string& devicePath,
-                  const std::function<void(TelemetryHandler&)>& fn) noexcept
+    forEachModule(const std::function<void(TelemetryHandler&)>& fn) noexcept
 {
     for (auto& [ns, module] : modules)
     {
-        try
-        {
-            fn(*module);
-        }
-        catch (const std::exception& e)
-        {
-            lg2::error("{OP} failed for {PATH}: {ERR}", "OP", op, "PATH",
-                       devicePath, "ERR", e.what());
-        }
+        fn(*module);
     }
 }
 
@@ -151,7 +145,7 @@ void TelemetryAggregator::unregisterTelemetry(
     {
         return;
     }
-    forEachModule("unregisterTelemetry", devicePath, [&](TelemetryHandler& m) {
+    forEachModule([&](TelemetryHandler& m) {
         m.unregisterTelemetry(devicePath, interface, propName);
     });
 }
@@ -163,12 +157,8 @@ void TelemetryAggregator::describeDevice(
     {
         return;
     }
-    // The identity is copied once here for the failure log only; the
-    // modules take the views.
-    const std::string device(identity);
-    forEachModule("describeDevice", device, [&](TelemetryHandler& m) {
-        m.describeDevice(identity, info);
-    });
+    forEachModule(
+        [&](TelemetryHandler& m) { m.describeDevice(identity, info); });
 }
 
 bool TelemetryAggregator::registerKnob(const std::string& devicePath,
@@ -184,7 +174,7 @@ bool TelemetryAggregator::registerKnob(const std::string& devicePath,
         return false;
     }
     bool accepted = false;
-    forEachModule("registerKnob", devicePath, [&](TelemetryHandler& m) {
+    forEachModule([&](TelemetryHandler& m) {
         accepted |= m.registerKnob(devicePath, interface, propName, meta, apply,
                                    post);
     });
@@ -199,7 +189,7 @@ void TelemetryAggregator::unregisterKnob(const std::string& devicePath,
     {
         return;
     }
-    forEachModule("unregisterKnob", devicePath, [&](TelemetryHandler& m) {
+    forEachModule([&](TelemetryHandler& m) {
         m.unregisterKnob(devicePath, interface, propName);
     });
 }
@@ -215,7 +205,7 @@ std::vector<tal::nst::DeviceReadout> TelemetryAggregator::nstDevices() noexcept
     // Only the NST module reports devices; the others keep the empty
     // default, so the concatenation is that module's snapshot.
     std::vector<tal::nst::DeviceReadout> out;
-    forEachModule("nstDevices", "", [&](TelemetryHandler& m) {
+    forEachModule([&](TelemetryHandler& m) {
         auto devices = m.nstDevices();
         out.insert(out.end(), std::make_move_iterator(devices.begin()),
                    std::make_move_iterator(devices.end()));
@@ -231,8 +221,7 @@ std::optional<tal::nst::DeviceReadout>
         return std::nullopt;
     }
     std::optional<tal::nst::DeviceReadout> out;
-    const std::string device(identity); // for the failure log only
-    forEachModule("nstDevice", device, [&](TelemetryHandler& m) {
+    forEachModule([&](TelemetryHandler& m) {
         if (!out)
         {
             out = m.nstDevice(identity);
@@ -251,8 +240,7 @@ void TelemetryAggregator::onNstDeviceChanged(tal::nst::DeviceReadoutChanged cb,
         lg2::error("namespaceInit for tal is not invoked");
         return;
     }
-    forEachModule("onNstDeviceChanged", "",
-                  [&](TelemetryHandler& m) { m.onNstDeviceChanged(cb, post); });
+    forEachModule([&](TelemetryHandler& m) { m.onNstDeviceChanged(cb, post); });
 }
 
 std::optional<tal::nst::ParticipantReadout>
@@ -263,7 +251,7 @@ std::optional<tal::nst::ParticipantReadout>
         return std::nullopt;
     }
     std::optional<tal::nst::ParticipantReadout> out;
-    forEachModule("nstParticipant", "", [&](TelemetryHandler& m) {
+    forEachModule([&](TelemetryHandler& m) {
         if (!out)
         {
             out = m.nstParticipant();
@@ -280,9 +268,8 @@ void TelemetryAggregator::onNstParticipantChanged(
         lg2::error("namespaceInit for tal is not invoked");
         return;
     }
-    forEachModule("onNstParticipantChanged", "", [&](TelemetryHandler& m) {
-        m.onNstParticipantChanged(cb, post);
-    });
+    forEachModule(
+        [&](TelemetryHandler& m) { m.onNstParticipantChanged(cb, post); });
 }
 
 std::vector<nv::shmem::SensorValue>

@@ -5,6 +5,7 @@
 #include "nst_identity.hpp"
 #include "tal_nst.hpp"
 
+#include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -288,8 +289,16 @@ struct FakeNst : ::nst::Nst
     /** SetConfig throws for this one key only (-1: none); a library that
      *  rejects the endpoint while everything else takes. */
     std::atomic<int> setConfigThrowsOnKey{-1};
+    /** Whether the thread of the last SetConfig (the worker) blocked
+     *  SIGUSR1 and SIGUSR2. */
+    std::atomic<bool> callerBlocksUserSignals{false};
     void SetConfig(::nst::ConfigKey key, ::nst::ConfigValue value) override
     {
+        sigset_t mask;
+        sigemptyset(&mask);
+        pthread_sigmask(SIG_BLOCK, nullptr, &mask);
+        callerBlocksUserSignals = sigismember(&mask, SIGUSR1) == 1 &&
+                                  sigismember(&mask, SIGUSR2) == 1;
         if (setConfigThrows || static_cast<int>(key) == setConfigThrowsOnKey)
         {
             throw std::runtime_error("SetConfig refused");
@@ -1049,6 +1058,20 @@ TEST(NstModule, StatisticsSnapshotNamesEveryCounter)
     {
         EXPECT_EQ(name.rfind("nst.", 0), 0u) << name;
     }
+}
+
+TEST_F(SendFailure, WorkerBlocksTheUserSignals)
+{
+    // SetUp applied the configuration on the worker: that thread blocks
+    // SIGUSR1 and SIGUSR2 (a producer's flight-recorder trigger must never
+    // land on it). The mask is the worker's own, not inherited: the test
+    // thread, which created it, does not block them.
+    EXPECT_TRUE(fake.callerBlocksUserSignals);
+    sigset_t mask;
+    sigemptyset(&mask);
+    pthread_sigmask(SIG_BLOCK, nullptr, &mask);
+    EXPECT_EQ(sigismember(&mask, SIGUSR1), 0);
+    EXPECT_EQ(sigismember(&mask, SIGUSR2), 0);
 }
 
 TEST_F(SendFailure, StatisticsFollowTheCounters)

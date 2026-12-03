@@ -4114,6 +4114,9 @@ struct AdversarialProducer
     std::atomic<uint64_t> exceptions{0};
     std::atomic<int64_t> maxCallUs{0};
     std::thread thread;
+    /** True on a producer thread only: lets a log sink tell the producer
+     *  from the module's worker. */
+    static inline thread_local bool onProducerThread = false;
 
     explicit AdversarialProducer(NstModule& module) : m(module)
     {
@@ -4147,6 +4150,7 @@ struct AdversarialProducer
   private:
     void run()
     {
+        onProducerThread = true;
         const std::array<const char*, 3> ids{kGpu0, kGpu1, kThird};
         std::vector<tal::TelemetryData> batch;
         uint64_t n = 0;
@@ -4322,14 +4326,16 @@ TEST(Adversarial, BlockedLoggingNeverHoldsTheProducerLock)
     constexpr auto kBlock = std::chrono::milliseconds(150);
     const std::thread::id testThread = std::this_thread::get_id();
     std::atomic<bool> holdSink{true};
-    ClearOnExit unhold{holdSink};
     std::atomic<unsigned> inSink{0};
     std::atomic<unsigned> sunk{0};
     std::atomic<unsigned> errors{0};
     LogSinkGuard guard([&](bool error, std::string_view) {
         const unsigned n = ++sunk;
         errors += error ? 1 : 0;
-        if (std::this_thread::get_id() != testThread)
+        // Only the worker is held and counted: a line the producer thread
+        // writes (a refusal, after its lock) must not stand in for it.
+        if (std::this_thread::get_id() != testThread &&
+            !AdversarialProducer::onProducerThread)
         {
             ++inSink;
             while (holdSink)
@@ -4344,6 +4350,10 @@ TEST(Adversarial, BlockedLoggingNeverHoldsTheProducerLock)
     FakeNst fake;
     NstModule m(kCatalogue);
     Gate gate; // after the module: destroyed first
+    AdversarialProducer producer(m);
+    // After the module and the producer, so it goes first on any exit:
+    // the sink is released before they join threads that may be held in it.
+    ClearOnExit unhold{holdSink};
     m.setLibraryFactoryForTest(fake.factory());
     m.setCatalogueLoaderForTest(
         [released = gate.released](const std::filesystem::path& p) {
@@ -4360,7 +4370,6 @@ TEST(Adversarial, BlockedLoggingNeverHoldsTheProducerLock)
     ASSERT_TRUE(m.registerTelemetry("/held/bad", "i", "Value", bad));
     EXPECT_EQ(m.counters().acceptedBeforeCatalogue, 1u);
 
-    AdversarialProducer producer(m);
     producer.start();
     gate.open(); // the worker loads, maps, logs (held in the sink)
     ASSERT_TRUE(waitFor([&] { return inSink.load() > 0; }));

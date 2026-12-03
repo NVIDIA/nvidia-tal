@@ -39,7 +39,7 @@ TalModule talModulesArray[] = {
 
 bool talInit = false;
 
-static void initTal()
+static void initTal([[maybe_unused]] Streaming streaming)
 {
     // Iterate over each namespace in the talModule enum class
     for (TalModule talModule : talModulesArray)
@@ -56,7 +56,13 @@ static void initTal()
                 break;
 #ifdef ENABLE_NST
             case TalModule::Nst:
-                modules.emplace(talModule, std::make_unique<NstModule>());
+                // Only for a process that asked for it: a service that
+                // streams nothing gets no module, hence no worker thread
+                // and no library session.
+                if (streaming == Streaming::On)
+                {
+                    modules.emplace(talModule, std::make_unique<NstModule>());
+                }
                 break;
 #endif
             default:
@@ -351,7 +357,8 @@ std::vector<std::string> TelemetryAggregator::getMrdNamespaces()
 }
 
 bool TelemetryAggregator::namespaceInit(ProcessType type,
-                                        const std::string& processName)
+                                        const std::string& processName,
+                                        Streaming streaming)
 {
     if (talInit)
     {
@@ -359,7 +366,7 @@ bool TelemetryAggregator::namespaceInit(ProcessType type,
         return false;
     }
     lg2::info("init tal");
-    initTal();
+    initTal(streaming);
     bool ret = true; // return value of the api to handle the error cases.
     if (type == ProcessType::Producer)
     {

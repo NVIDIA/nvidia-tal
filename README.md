@@ -41,13 +41,15 @@ Method to initialize namespace specific operations. Interface to initialize the 
 API:
 
 ```ascii
-static bool namespaceInit(ProcessType type, const std::string& processName = {});
+static bool namespaceInit(ProcessType type, const std::string& processName = {},
+                          Streaming streaming = Streaming::On);
 ```
 
 Parameters:
 
 - processName - process name of producer service
 - ProcessType type - process type can be client or producer.
+- streaming - `Streaming::On` gives the process the NST streaming module, `Streaming::Off` leaves it out (no worker thread, no library session). A service passes `On` only when it registers NST telemetry or knobs itself. Ignored in a build without the module.
 - return - gives false if any of the namespaceinit fails.
 
 #### Update telemetry

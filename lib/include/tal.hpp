@@ -73,6 +73,17 @@ enum class ProcessType
     Client
 };
 
+/** Whether the process takes the NST streaming module. Off keeps the module
+ *  out of the process: it is not created, so there is no worker thread and
+ *  no library session, and every NST call answers as it does in a build
+ *  without the module. A service passes On only when it registers NST
+ *  telemetry or knobs itself. */
+enum class Streaming
+{
+    Off,
+    On
+};
+
 class TelemetryAggregator
 {
   public:
@@ -83,10 +94,13 @@ class TelemetryAggregator
      *
      * @param[in] processName - process name of producer service
      * @param[in] ProcessType type - process type can be client or producer.
+     * @param[in] streaming - whether this process takes the NST streaming
+     *            module (see Streaming); ignored in a build without it.
      * @return - gives false if any of the namespaceinit fails.
      */
     static bool namespaceInit(ProcessType type,
-                              const std::string& processName = {});
+                              const std::string& processName = {},
+                              Streaming streaming = Streaming::On);
 
     // Method to update telemetry for all modules
     /**

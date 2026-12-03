@@ -100,7 +100,7 @@ class TelemetryAggregator
      */
     static bool namespaceInit(ProcessType type,
                               const std::string& processName = {},
-                              Streaming streaming = Streaming::On);
+                              Streaming streaming = Streaming::Off);
 
     // Method to update telemetry for all modules
     /**

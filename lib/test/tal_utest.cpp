@@ -226,8 +226,10 @@ TEST(TalInit, NamespaceInitAsClientReturnsTrue)
 {
     // Client ProcessType: initTal() creates module instances but does NOT
     // call module->namespaceInit(), so no external I/O occurs.
-    bool result = TelemetryAggregator::namespaceInit(ProcessType::Client,
-                                                     "test-proc");
+    // Streaming::On: the post-init tests below reach the NST module through
+    // the aggregator when it is built in; the default leaves it out.
+    bool result = TelemetryAggregator::namespaceInit(
+        ProcessType::Client, "test-proc", Streaming::On);
     EXPECT_TRUE(result);
 }
 

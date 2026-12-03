@@ -209,12 +209,15 @@ std::vector<tal::nst::DeviceReadout> TelemetryAggregator::nstDevices() noexcept
         return {};
     }
     // Only the NST module reports devices; the others keep the empty
-    // default, so the concatenation is that module's snapshot.
+    // default, so the first non-empty snapshot is the answer. Taken by
+    // move: nothing in this callback allocates, so nothing can throw
+    // inside the noexcept dispatch.
     std::vector<tal::nst::DeviceReadout> out;
     forEachModule([&](TelemetryHandler& m) {
-        auto devices = m.nstDevices();
-        out.insert(out.end(), std::make_move_iterator(devices.begin()),
-                   std::make_move_iterator(devices.end()));
+        if (out.empty())
+        {
+            out = m.nstDevices();
+        }
     });
     return out;
 }

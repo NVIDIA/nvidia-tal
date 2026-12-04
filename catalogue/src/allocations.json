@@ -33,7 +33,7 @@
   }
  },
  "gpu": {
-  "_next": 11,
+  "_next": 13,
   "sensors": {
    "base_power_limit_enforced": {
     "offset": 8,
@@ -54,6 +54,14 @@
    "power": {
     "offset": 4,
     "type": "power"
+   },
+   "recommended_base_power": {
+    "offset": 12,
+    "type": "power_limit"
+   },
+   "recommended_power_limit": {
+    "offset": 11,
+    "type": "power_limit"
    },
    "tavg": {
     "offset": 1,

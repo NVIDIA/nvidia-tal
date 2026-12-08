@@ -161,6 +161,13 @@ struct FakeDevice : ::nst::Device
     void ReleaseSnapshot(::nst::Snapshot*) override {}
     void SetPowerKnobs(::nst::KnobType, std::vector<::nst::DeviceLocator>,
                        ::nst::PowerKnobCallback) override;
+    // Added by libnst rel/0.4.x e8479dd6 (knobs that can be set and
+    // queried); the module registers through the three-argument form, the
+    // fake only has to be concrete.
+    void SetPowerKnobs(::nst::KnobType, std::vector<::nst::DeviceLocator>,
+                       ::nst::PowerKnobCallback,
+                       ::nst::PowerKnobQueryCallback) override
+    {}
     // Added by zapp main 5d3df0df (schema database, partial manifest); the
     // module does not call either, the fake only has to be concrete.
     void DispatchSensorManifest(const int32_t*, size_t) override {}

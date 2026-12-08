@@ -7,7 +7,7 @@
 
 namespace zapp.schemadb.v1;
 
-file_identifier "ZSDB";
+file_identifier "NSDB";
 
 table MetadataEntry {
   Key: string (required);

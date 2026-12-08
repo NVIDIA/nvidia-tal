@@ -3249,18 +3249,40 @@ std::optional<double>
 
 std::string NstModule::urnUuidString(uint32_t schemaId, uint64_t deviceId)
 {
-    // wire layout (spec 1.5 12.1, libnst make_device_urn): schema id with
-    // the version nibble 1000b at bits 15..12 of the 32-bit field; device id
-    // (62 bits) with the RFC 4122 variant 10 in the top two bits.
-    const uint32_t schema = ((schemaId >> 12) << 16) | 0x8000u |
-                            (schemaId & 0xFFFu);
-    const uint64_t dev = (deviceId & nst_identity::deviceIdMask) |
-                         (0x2ULL << 62);
-    char out[37];
-    std::snprintf(out, sizeof(out), "%08x-%04x-%04x-%04x-%012llx",
-                  nst_identity::ianaNvidia, (schema >> 16) & 0xFFFFu,
-                  schema & 0xFFFFu, static_cast<unsigned>(dev >> 48),
-                  static_cast<unsigned long long>(dev & 0xFFFFFFFFFFFFULL));
+    // wire layout (libnst make_device_urn, rel/0.4.x e8479dd6): the three
+    // little-endian DeviceURN fields, taken as the 16 bytes they are on the
+    // wire, form a UUIDv8. The version nibble 1000b is byte 6 (bits 23..20
+    // of the schema field, the schema id split around it) and the RFC 4122
+    // variant 10b is the top of byte 8 (bits 7..6 of the device field, the
+    // 62-bit device id split around it).
+    const uint32_t schema = ((schemaId >> 20) << 24) | 0x00800000u |
+                            (schemaId & 0x000FFFFFu);
+    const uint64_t id = deviceId & nst_identity::deviceIdMask;
+    const uint64_t dev = ((id >> 6) << 8) | 0x80u | (id & 0x3Fu);
+    // The text is the 16 wire bytes in order, as libnst writes the device
+    // keys of its schema database dump.
+    std::array<uint8_t, 16> bytes{};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        bytes[i] = static_cast<uint8_t>(nst_identity::ianaNvidia >> (8 * i));
+        bytes[4 + i] = static_cast<uint8_t>(schema >> (8 * i));
+    }
+    for (size_t i = 0; i < 8; ++i)
+    {
+        bytes[8 + i] = static_cast<uint8_t>(dev >> (8 * i));
+    }
+    std::string out;
+    out.reserve(36);
+    char hex[3];
+    for (size_t i = 0; i < bytes.size(); ++i)
+    {
+        if (i == 4 || i == 6 || i == 8 || i == 10)
+        {
+            out += '-';
+        }
+        std::snprintf(hex, sizeof(hex), "%02x", bytes[i]);
+        out += hex;
+    }
     return out;
 }
 

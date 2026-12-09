@@ -379,7 +379,7 @@ constexpr size_t kSensorDetail = 5;
 constexpr size_t kSensorRedfish = 6;
 // union Unit { PLDMUnit, GPUMgmtUnit }
 constexpr uint8_t kUnitPldm = 1;
-constexpr uint8_t kUnitGpuMgmt = 2;
+[[maybe_unused]] constexpr uint8_t kUnitGpuMgmt = 2;
 // table PLDMUnit { unit: PLDMSensorUnits (uint16); }
 constexpr size_t kPldmUnitValue = 0;
 // table DeviceDetail { type, id, manufacturer, model_name, model_version,

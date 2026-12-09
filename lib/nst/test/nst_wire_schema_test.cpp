@@ -397,11 +397,23 @@ constexpr size_t kUrnIana = 0;
 constexpr size_t kUrnSchema = 4;
 constexpr size_t kUrnDevice = 8;
 constexpr size_t kUrnSize = 16;
-// The URN is a UUIDv8: the library sets the version nibble (1000b, UUID bits
-// 48-51) in schema_id and the variant bits (10b, UUID bits 64-65) in
-// device_id before the compact ids reach the wire.
-constexpr uint32_t kUrnVersionBits = 0x8000;
-constexpr uint64_t kUrnVariantBits = 0x8000000000000000ULL;
+// The URN is a UUIDv8 as its 16 wire bytes stand (libnst rel/0.4.x e8479dd6;
+// before that revision the markers sat at bit 15 of schema_id and bit 63 of
+// device_id, which put them in the wrong bytes of the little-endian fields).
+// The version nibble 1000b is byte 6: bits 23..20 of the schema_id field,
+// with the 28-bit schema id split around it. The variant bits 10b are the
+// top of byte 8: bits 7..6 of the device_id field, with the 62-bit device id
+// split around them.
+constexpr uint32_t urnSchemaField(uint32_t schemaId)
+{
+    return ((schemaId >> 20) << 24) | 0x00800000U | (schemaId & 0x000FFFFFU);
+}
+constexpr uint64_t urnDeviceField(uint64_t deviceId)
+{
+    return ((deviceId >> 6) << 8) | 0x80U | (deviceId & 0x3FU);
+}
+constexpr size_t kUrnVersionByte = 6;
+constexpr size_t kUrnVariantByte = 8;
 // table Timeseries { device_uuidv8: DeviceURN; readings: [Reading];
 //   snapshots: [Snapshot]; }
 constexpr size_t kTsUrn = 0;
@@ -478,9 +490,10 @@ constexpr int kPrecisionCount = 10;
 //   NST_WIRE_DUMP=<file> ./nst_wire_schema_test --gtest_filter=*Fingerprint*
 constexpr std::string_view kApiFingerprint =
     "b401a18305702b5a5a2177f4017f4bfe517f617ac0e3ac30c8ffb67e34c2720c";
-// api/flatbuffer/schemadb/v1/schema_db.fbs at kVendoredPin (8118c782)
+// api/flatbuffer/schemadb/v1/schema_db.fbs at kVendoredPin (8118c782) with the
+// file identifier libnst rel/0.4.x e8479dd6 accepts ("NSDB"; it was "ZSDB")
 constexpr std::string_view kSchemaDbFbsSha =
-    "094c5fff122858b8c8fc1bc6537da91c2c9cd4710c33f533dd0df87bb7c7ccea";
+    "a08a9fbc6dd56c31713a038e93be638d226081e1045b573185d533e2a9c39efa";
 // schema_db/zapp-manifest.schema.json of the library at kVendoredPin (now
 // libnst/schema_db/nst-manifest.schema.json upstream; wording changes only)
 constexpr std::string_view kManifestJsonSchemaSha =
@@ -660,13 +673,20 @@ void expectUrn(const Buf& b, std::optional<size_t> pos, std::string_view what)
     EXPECT_EQ(b.at<uint32_t>(*pos + golden::kUrnIana), kIanaNvidia)
         << changed(std::string(what) + ": DeviceURN iana_id position");
     EXPECT_EQ(b.at<uint32_t>(*pos + golden::kUrnSchema),
-              Producer::kSchemaId | golden::kUrnVersionBits)
+              golden::urnSchemaField(Producer::kSchemaId))
         << changed(std::string(what) +
                    ": DeviceURN schema_id position or UUIDv8 version bits");
     EXPECT_EQ(b.at<uint64_t>(*pos + golden::kUrnDevice),
-              Producer::kDeviceId | golden::kUrnVariantBits)
+              golden::urnDeviceField(Producer::kDeviceId))
         << changed(std::string(what) +
                    ": DeviceURN device_id position or UUIDv8 variant bits");
+    // The same two markers read as UUID bytes, independent of the packing
+    // above: version 8 in the high nibble of byte 6, variant 10b on top of
+    // byte 8.
+    EXPECT_EQ(b.at<uint8_t>(*pos + golden::kUrnVersionByte) >> 4, 0x8)
+        << changed(std::string(what) + ": UUIDv8 version nibble byte");
+    EXPECT_EQ(b.at<uint8_t>(*pos + golden::kUrnVariantByte) >> 6, 0x2)
+        << changed(std::string(what) + ": UUIDv8 variant bits byte");
 }
 
 // ---------------------------------------------------------------------------

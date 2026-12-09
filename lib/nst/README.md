@@ -400,14 +400,14 @@ and persistence across flash, update, power cycle and swap; the evaluation
 record is kept with the NST program documents) before its first delivery.
 
 What the identity becomes on the wire, per device type on VR
-(`urnUuidString :3138`, schema ids from `catalogue/README.md`):
+(`urnUuidString :3250`, schema ids from `catalogue/README.md`):
 
 | schema | producer | identity text fed on records | on the wire |
 |---|---|---|---|
-| `gpu` | nsmd | the GPU's position text (`GPU_<n>`) | DeviceURN `00001647-0000-8001-<hash>`: IANA 5703, schema 1 with the version nibble, 62-bit SHA-256 of the identity. Knob `DeviceLocator.uuid`: the identity itself as 16 UUID bytes |
-| `gpu_sma` | nsmd | the SMA's position text | DeviceURN `00001647-0000-8004-<hash>` |
-| `processor_module` | nsmd | the module's position text | DeviceURN `00001647-0000-8003-<hash>` |
-| `cpu` | pldmd | the CPU's position text (`CPU_<n>`) | DeviceURN `00001647-0000-8002-<hash>`. Knob `DeviceLocator.uuid`: the identity itself as 16 UUID bytes |
+| `gpu` | nsmd | the GPU's position text (`GPU_<n>`) | DeviceURN `47160000-0100-8000-<hash>`: the 16 wire bytes as UUID text (IANA 5703 little-endian, schema 1, the version nibble in byte 6, the 62-bit SHA-256 of the identity around the variant bits in byte 8). Knob `DeviceLocator.uuid`: the identity itself as 16 UUID bytes |
+| `gpu_sma` | nsmd | the SMA's position text | DeviceURN `47160000-0400-8000-<hash>` |
+| `processor_module` | nsmd | the module's position text | DeviceURN `47160000-0300-8000-<hash>` |
+| `cpu` | pldmd | the CPU's position text (`CPU_<n>`) | DeviceURN `47160000-0200-8000-<hash>`. Knob `DeviceLocator.uuid`: the identity itself as 16 UUID bytes |
 
 The two channels encode the same identity differently. Telemetry carries its
 hash inside the DeviceURN (sensor rows of the manifest, every telemetry

@@ -2,7 +2,7 @@
  "name": "gpu",
  "class_id": 1,
  "type": "GPU",
- "description": "GPU (NSM device): average die temperature (TAVG) and thermal limit margin (TLIMIT), power and energy, the enforced and requested base power limit. Source: libnsm/NSM commands and the VR-NVL GPU configuration.",
+ "description": "GPU (NSM device): average die temperature (TAVG) and thermal limit margin (TLIMIT), power and energy, the enforced and requested base power limit, the recommended power limit and base power. Source: libnsm/NSM commands and the VR-NVL GPU configuration.",
  "sensors": [
   {
    "name": "tavg",
@@ -45,6 +45,18 @@
    "type": "power_limit",
    "period": "30s",
    "description": "Last one-shot GPU base power limit requested, watts (GPUBasePowerWatts.RequestedOneshotSetPointWatts, the announced knob); NaN when none"
+  },
+  {
+   "name": "recommended_power_limit",
+   "type": "power_limit",
+   "period": "150ms",
+   "description": "GPU recommended power limit, watts (NSM_Power sensor id 5; Redfish Oem.Nvidia.GPURecommendedPowerLimitWatts)"
+  },
+  {
+   "name": "recommended_base_power",
+   "type": "power_limit",
+   "period": "150ms",
+   "description": "GPU recommended base power, watts (NSM_Power sensor id 6; Redfish Oem.Nvidia.GPURecommendedBasePowerWatts)"
   }
  ],
  "knobs": [

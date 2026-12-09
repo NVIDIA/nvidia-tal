@@ -161,6 +161,13 @@ struct FakeDevice : ::nst::Device
     void ReleaseSnapshot(::nst::Snapshot*) override {}
     void SetPowerKnobs(::nst::KnobType, std::vector<::nst::DeviceLocator>,
                        ::nst::PowerKnobCallback) override;
+    // Added by libnst rel/0.4.x e8479dd6 (knobs that can be set and
+    // queried); the module registers through the three-argument form, the
+    // fake only has to be concrete.
+    void SetPowerKnobs(::nst::KnobType, std::vector<::nst::DeviceLocator>,
+                       ::nst::PowerKnobCallback,
+                       ::nst::PowerKnobQueryCallback) override
+    {}
     // Added by zapp main 5d3df0df (schema database, partial manifest); the
     // module does not call either, the fake only has to be concrete.
     void DispatchSensorManifest(const int32_t*, size_t) override {}
@@ -1593,6 +1600,27 @@ TEST_F(WithSettings, RepeatedUnusableTransportCountsOneFailure)
 // ---- participant read-out (com.nvidia.Telemetry.Nst.Participant): the
 // module reports its lifecycle in the PDI's three states, a Reason and
 // Connected; the settings object is the only way to change it.
+
+// The read-out's DeviceUUIDv8 is the text of the 16 wire bytes of the
+// DeviceURN (libnst rel/0.4.x e8479dd6 layout). Fixed values, so a change of
+// the packing or of the text form shows here; the wire-schema guard checks
+// the same layout against the real library.
+TEST(NstModule, UrnTextIsTheWireBytesOfTheUuidv8)
+{
+    EXPECT_EQ(NstModule::urnUuidString(1, 0x18a625ba4c08b34dULL),
+              "47160000-0100-8000-8dcd-2230e9969862");
+    EXPECT_EQ(NstModule::urnUuidString(2, 1),
+              "47160000-0200-8000-8100-000000000000");
+    // device id bit 6 is the first bit above the variant
+    EXPECT_EQ(NstModule::urnUuidString(4, 0x40),
+              "47160000-0400-8000-8001-000000000000");
+    // a schema id above 20 bits and a device id that uses all 62 bits
+    EXPECT_EQ(NstModule::urnUuidString(0x0ABCDEF1, 0x3FFFFFFFFFFFFFFFULL),
+              "47160000-f1de-8cab-bfff-ffffffffffff");
+    // bits above the 62-bit device id are not part of the identity
+    EXPECT_EQ(NstModule::urnUuidString(2, 0xC000000000000001ULL),
+              NstModule::urnUuidString(2, 1));
+}
 
 TEST(NstParticipant, ReadoutBeforeInitIsStoppedLibraryNotReady)
 {

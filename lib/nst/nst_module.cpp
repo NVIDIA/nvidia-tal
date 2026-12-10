@@ -4,6 +4,7 @@
 #include "nst/nst_catalogue.hpp"
 #include "tal_nst.hpp"
 
+#include <signal.h>
 #include <sys/eventfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -220,6 +221,16 @@ class NstModule::Worker
   private:
     void run()
     {
+        // The user signals are the producer's: pldmd takes SIGUSR1 as its
+        // flight-recorder trigger, and a process-directed signal lands on
+        // any thread that does not block it, where the default action ends
+        // the process. Blocked here, on the worker itself, so no daemon has
+        // to arrange its mask before the module starts.
+        sigset_t userSignals;
+        sigemptyset(&userSignals);
+        sigaddset(&userSignals, SIGUSR1);
+        sigaddset(&userSignals, SIGUSR2);
+        pthread_sigmask(SIG_BLOCK, &userSignals, nullptr);
         try
         {
             auto event = sdeventplus::Event::get_new();

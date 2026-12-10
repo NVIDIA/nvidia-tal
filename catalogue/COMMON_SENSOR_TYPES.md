@@ -4,7 +4,7 @@
 spec or libnst adds a unit or a value type, or a new kind is agreed (reading, limit, margin, counter, state, set-point). *What a sensor is
 measured on* (device, Memory, VoltageRegulator, Board, Port, StorageDevice, Cache — Redfish PhysicalContext names) is a field of the sensor
 definition in the device schema (for grouping and review), not a type dimension and not part of the id. Scaling (new devices, sensors, places, instances) never
-touches the type list. Machine form: source split by ownership under `src/` (sensor_types.json frozen list; children/port.json; devices/<type>.json one per device type, references by name; platforms/vr-nvl.json instances) and merged by tools/poc/merge_schema_db.py into `catalogue.schema-db.json`, the single file NST uses (validate.py passes). Ids are assigned by the merge, never by hand. The group tables
+touches the type list. Machine form: source split by ownership under `src/` (sensor_types.json frozen list; children/port.json; devices/<type>.json one per device type, references by name; platforms/vr-nvl.json instances) and merged by tools/merge_schema_db.py into the libnst schema database JSON (`nvidia-5703.schemadb.json`, compiled by flatc at build time; validate.py passes). Ids are assigned by the merge, never by hand. The group tables
 below (v0, written when measured-on was still a type dimension) now read as the **sensor definitions** each device carries; the type is the
 unit × kind column pair.
 
@@ -18,13 +18,14 @@ How a type is defined (spec 13.2.9.1 SensorTypeSpec plus two attributes carried 
 |---|---|---|
 | unit | PLDM sensor units only (DSP0248 Table 75 names, plus the OEM placeholder); the spec's Unit union also allows Redfish reading types, which this catalog does not use (decision S30, 4 Nov 2026) | wire vocabulary, owned by DMTF/the spec |
 | data type | spec list: float32, float64, int16, uint16, int32, uint32, bool, byte | wire |
-| kind | reading · limit · counter · state · set-point | five words, never grows |
+| kind | reading · limit · margin · counter · state · set-point | six words (the vocabulary of README.md and `src/sensor_types.json`); grows only by agreement |
 | measured on | Redfish PhysicalContext names (CPU, GPU, Memory, VoltageRegulator, Board, Intake, Exhaust, NetworkingDevice, StorageDevice, SystemBoard, PowerSupply, Chassis, LiquidInlet …) | standard enum, owned by DMTF |
 | description | one line, plain words | the only free text |
 
-Identity of a type = kind + unit + measured on (+ description when two differ only in meaning). Two sensors of the same type on one device are
-instances of that type, told apart by the instance number and the label. The id offset layout keeps the group and type bits identical on every
-device type, so "die temperature" has the same id on a GPU, a CPU and a switch; only the instance bits differ.
+Identity of a type = unit + kind (the decision above); *measured on* and the description belong to the sensor definition, so die and
+memory temperature are two sensor definitions of the one type `temperature`, not two types. Two sensors of the same type on one device are
+told apart by their names and labels. Offsets come from the ledger (README.md "Offsets"); the same quantity does not carry the same id
+on different device types.
 
 Sources behind this draft: the GPU (libnsm/NSM commands), SMA (NSM numeric sensors), Grace CPU (PLDM PDR set as read on the bench), and the
 BMC-side producers (ConnectX via PLDM, PDB hot-swap controllers via PMBus, NVMe-MI, board thermistors, leak detectors). Device columns say

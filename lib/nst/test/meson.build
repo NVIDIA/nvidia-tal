@@ -73,6 +73,7 @@ test(
             default_value: '/usr/local/include',
         ),
         'NST_VENDORED_DIR': catalogue_root / 'tools/libzapp',
+        'NST_LIBNST_VERSION': nst_dep.version(),
     },
     depends: [nst_schema_db_bin],
 )

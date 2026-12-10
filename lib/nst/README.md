@@ -570,7 +570,7 @@ counter `caller_exceptions`).
 
 | call | when | what the module does | parameters defined in |
 |---|---|---|---|
-| `namespaceInit(type, processName)` | process start (existing call) | starts the worker thread and returns at once (`:348-465`); the worker then reads the catalog, creates the library and starts the settings read | – |
+| `namespaceInit(type, processName, streaming)` | process start (existing call) | with `Streaming::On`: starts the worker thread and returns at once (`:348-465`); the worker then reads the catalog, creates the library and starts the settings read | – |
 | `updateAggregateTelemetry(std::vector<TelemetryData>&)` | every poll (existing call) | per record with `definition` and `identity`: first sight registers the device (URN from the identity) and the sensor, later records queue the value; without the facts the record takes the legacy path (`updateRecord :1160`) | `TelemetryData::definition`: "Sensor and knob identity"; `::identity`: "Device identity" |
 | `describeDevice(identity, DeviceInfo{id, modelName, serialNumber}) noexcept` | whenever the producer holds a fact, before or after the first value | overlays the device detail (empty keeps), applies it at the first bind or re-announces the bound sensors with one debounced manifest (`:842`, `:2009`) | `DeviceInfo`: "Device detail" |
 | `registerKnob(devicePath, interface, propName, KnobMeta{definition, identity, anchorPath}, apply, post) noexcept` | once per writable value, at its creation; the key is the real D-Bus property the knob's write changes ("Producer: knobs") | announces the knob (held until the identity is known), runs `apply` through `post` on the producer's loop on each request (`:2664`, `nst_knobs.cpp:369`); false = refused, counted and logged by reason ("Errors and recovery") | `KnobMeta::definition`: "Sensor and knob identity"; `::identity`, `::anchorPath`: "Producer: knobs" |
@@ -592,7 +592,7 @@ record and one withdrawal call.
 
 | when | call (`tal::TelemetryAggregator`) | NST part |
 |---|---|---|
-| process start | `namespaceInit(type, processName)` | none: existing call; the NST module starts with the others when nvidia-tal is built with NST and the process is a producer |
+| process start | `namespaceInit(type, processName, streaming)` | pass `tal::Streaming::On`; the NST module is created and started with the others when nvidia-tal is built with NST, the process is a producer and it asked for streaming. With `tal::Streaming::Off` the module is not created: no worker thread, no library session, every NST call inert |
 | sensor creation | no call | the producer looks up the generated constant of the value (`tal::nst::<schema>::<sensor>` from `<nst/definitions.hpp>`, one `const tal::nst::Definition*`) and keeps a reference to the device the value belongs to |
 | every poll, first and later alike | `updateAggregateTelemetry(std::vector<TelemetryData>&)` | each record carries `definition` and `identity` (below); a record without them is not a NST value. The producer does nothing different on the first poll: the module registers the device and the sensor from the first record that carries both facts (first sight) and only queues the value on later ones |
 | every poll | `updateTelemetry(devicePath, interface, propName, ...)` (single-value form) | none for registration: this form carries no facts; it queues a value only for a key already registered (`:873-927`) |
@@ -772,8 +772,9 @@ producers put on the wire. It runs the real library over a loopback UDP
 socket, decodes the manifest and readings datagrams with its own FlatBuffers
 reader and compares the layout (container header, payload ids, table slots,
 union tags, field widths, enumerator values, the UUIDv8 bits in the URN)
-with the layout recorded for zapp main `8118c782` (unchanged at the libnst
-pin `97bb13ba`); it also fingerprints
+with the layout recorded for zapp main `8118c782` (unchanged since; the
+test names no library revision, it prints the installed library's version
+on a mismatch); it also fingerprints
 the installed API header and the vendored schema-database files, and checks
 that the pinned library loads the schema database this build generated.
 

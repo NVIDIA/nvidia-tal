@@ -31,11 +31,87 @@
  */
 
 #include "tal.hpp"
+#include "tal_module.hpp"
+
+#include <utility>
 
 #include <gtest/gtest.h>
 
 using namespace tal;
 using namespace tal::nst;
+
+// =========================================================================
+// Hook contract: every registration and read-out hook a module may override
+// is noexcept (tal_module.hpp), so the aggregator's forEachModule has no
+// catch: a module contains and counts its own failures. If a hook loses
+// noexcept, this fails to compile and the catch must come back with it.
+// =========================================================================
+
+namespace
+{
+struct ContractModule : TelemetryHandler
+{
+    bool namespaceInit(const std::string&) override
+    {
+        return true;
+    }
+    int updateTelemetry(const std::string&, const std::string&,
+                        const std::string&, std::vector<uint8_t>&,
+                        const uint64_t, int,
+                        nv::sensor_aggregation::DbusVariantType&,
+                        const std::string) override
+    {
+        return 0;
+    }
+    void updateAggregateTelemetry(std::vector<TelemetryData>&) override {}
+    std::vector<nv::shmem::SensorValue> getAllMrds(const std::string&) override
+    {
+        return {};
+    }
+};
+
+// A reference of any type for the noexcept operator (never called); the
+// by-value std::function parameters are moved in, as the aggregator does.
+template <typename T>
+T& lv() noexcept;
+
+static_assert(noexcept(lv<TelemetryHandler>().unregisterTelemetry(
+    lv<std::string>(), lv<std::string>(), lv<std::string>())));
+static_assert(noexcept(lv<TelemetryHandler>().describeDevice(
+    lv<std::string_view>(), lv<DeviceInfo>())));
+static_assert(noexcept(lv<TelemetryHandler>().registerKnob(
+    lv<std::string>(), lv<std::string>(), lv<std::string>(), lv<KnobMeta>(),
+    std::move(lv<KnobApply>()), std::move(lv<LoopPost>()))));
+static_assert(noexcept(lv<TelemetryHandler>().unregisterKnob(
+    lv<std::string>(), lv<std::string>(), lv<std::string>())));
+static_assert(noexcept(lv<TelemetryHandler>().nstDevices()));
+static_assert(
+    noexcept(lv<TelemetryHandler>().nstDevice(lv<std::string_view>())));
+static_assert(noexcept(lv<TelemetryHandler>().onNstDeviceChanged(
+    std::move(lv<DeviceReadoutChanged>()), std::move(lv<LoopPost>()))));
+static_assert(noexcept(lv<TelemetryHandler>().nstParticipant()));
+static_assert(noexcept(lv<TelemetryHandler>().onNstParticipantChanged(
+    std::move(lv<ParticipantChanged>()), std::move(lv<LoopPost>()))));
+// statistics() is the one hook that may throw; the aggregator keeps its
+// catch there and answers an empty snapshot.
+static_assert(!noexcept(lv<TelemetryHandler>().statistics()));
+} // namespace
+
+TEST(TalContract, DefaultHooksOfAModuleAreInertAndNoexcept)
+{
+    ContractModule m;
+    EXPECT_NO_THROW(m.unregisterTelemetry("/d", "i", "p"));
+    EXPECT_NO_THROW(m.describeDevice("id", DeviceInfo{}));
+    EXPECT_FALSE(m.registerKnob("/d", "i", "p", KnobMeta{}, {}, {}));
+    EXPECT_NO_THROW(m.unregisterKnob("/d", "i", "p"));
+    EXPECT_TRUE(m.nstDevices().empty());
+    EXPECT_FALSE(m.nstDevice("id").has_value());
+    EXPECT_NO_THROW(m.onNstDeviceChanged({}, {}));
+    EXPECT_FALSE(m.nstParticipant().has_value());
+    EXPECT_NO_THROW(m.onNstParticipantChanged({}, {}));
+    EXPECT_TRUE(m.statistics().empty());
+    EXPECT_TRUE(m.getMrdNamespaces().empty());
+}
 
 // =========================================================================
 // Pre-init tests  (talInit starts as false in a fresh process)
@@ -150,8 +226,10 @@ TEST(TalInit, NamespaceInitAsClientReturnsTrue)
 {
     // Client ProcessType: initTal() creates module instances but does NOT
     // call module->namespaceInit(), so no external I/O occurs.
-    bool result = TelemetryAggregator::namespaceInit(ProcessType::Client,
-                                                     "test-proc");
+    // Streaming::On: the post-init tests below reach the NST module through
+    // the aggregator when it is built in; the default leaves it out.
+    bool result = TelemetryAggregator::namespaceInit(
+        ProcessType::Client, "test-proc", Streaming::On);
     EXPECT_TRUE(result);
 }
 

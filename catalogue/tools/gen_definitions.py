@@ -70,7 +70,40 @@ def check_ident(scope, name, taken, reserved=()):
 
 
 def q(v):
-    return '"' + str(v).replace('\\', '\\\\').replace('"', '\\"') + '"'
+    """Quote a catalog string as a C++ literal; control characters are escaped so a multi-line description cannot
+    break the literal.
+
+    >>> q('a"b\\\\c')
+    '"a\\\\"b\\\\\\\\c"'
+    >>> q('line one\\nline two\\t\\x01a')
+    '"line one\\\\nline two\\\\t\\\\001a"'
+    """
+    out = []
+    for ch in str(v):
+        if ch == '\\':
+            out.append('\\\\')
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == '\n':
+            out.append('\\n')
+        elif ch == '\t':
+            out.append('\\t')
+        elif ord(ch) < 0x20 or ord(ch) == 0x7f:
+            out.append(f'\\{ord(ch):03o}')  # octal: three digits, so a following hex digit cannot extend it
+        else:
+            out.append(ch)
+    return '"' + ''.join(out) + '"'
+
+
+def comment(text):
+    """A catalog string inside a C++ comment: a comment terminator or a line break cannot end the comment early.
+
+    >>> comment('a */ b')
+    'a * / b'
+    >>> comment('two\\nlines')
+    'two lines'
+    """
+    return ' '.join(str(text).replace('*/', '* /').split())
 
 
 if sys.argv[1:] == ['--check']:
@@ -89,10 +122,8 @@ nvs = {s['schema_id']: s for s in nv['schemas']}
 schemas = sorted(lz['DeviceSchemas'], key=lambda s: s['Id'])
 
 lines = [
-    '/*',
-    ' * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &',
-    ' * AFFILIATES. All rights reserved. SPDX-License-Identifier: Apache-2.0',
-    ' */',
+    '// SPDX-License-Identifier: Apache-2.0',
+    '// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.',
     '',
     '// GENERATED at build time by catalogue/tools/build_catalogue.py from the',
     f'// catalogue sources (catalogue/src), revision {lz["Revision"]}. Not committed;',
@@ -116,13 +147,13 @@ for schema in schemas:
     taken = {}
     idents = {s['Name']: check_ident(f'tal::nst::{ns}', s['Name'], taken, reserved=('schema_id', 'info', 'knobs')) for s in schema['Sensors']}
     active = [s for s in schema['Sensors'] if s.get('Status', 'active') == 'active']
-    lines.append(f'/** {schema.get("Description", schema["Name"])} (device type "{schema.get("Type", "")}", schema id {schema["Id"]}). */')
+    lines.append(f'/** {comment(schema.get("Description", schema["Name"]))} (device type "{comment(schema.get("Type", ""))}", schema id {schema["Id"]}). */')
     lines.append(f'namespace {ns}')
     lines.append('{')
     lines.append(f'inline constexpr uint32_t schema_id = {schema["Id"]};')
     lines.append(f'inline constexpr SchemaInfo info{{schema_id, {q(schema["Name"])}, {q(schema.get("Type", ""))}}};')
     for s in sorted(active, key=lambda s: s['IdOffset']):
-        desc = s.get('Description', '').replace('*/', '* /')
+        desc = comment(s.get('Description', ''))
         # {schema_id, offset, "name", catalogue_revision}: the revision lets the module check a producer built from another
         # catalog once, at the first sight of a value (contract v3 C.6).
         lines.append(f'inline constexpr Definition {idents[s["Name"]]}{{schema_id, {s["IdOffset"]}, {q(s["Name"])}, catalogue_revision}}; // {desc}')

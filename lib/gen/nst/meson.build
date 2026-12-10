@@ -102,3 +102,14 @@ test(
     suite: 'catalogue',
     timeout: 120,
 )
+
+# The generator and merge tool carry doctests for their string handling
+# (C++ literal and comment escaping, the sensor status vocabulary).
+foreach tool : ['gen_definitions.py', 'merge_schema_db.py']
+    test(
+        'catalogue_tool_' + tool.underscorify(),
+        python3,
+        args: [catalogue_root / 'tools' / tool, '--check'],
+        suite: 'catalogue',
+    )
+endforeach

@@ -47,7 +47,9 @@ if nst_enabled
     ]
 endif
 
-tests = ['tal_utest']
+# tal_streaming_off_utest: namespaceInit runs once per process, so the
+# producer without streaming has its own executable.
+tests = ['tal_utest', 'tal_streaming_off_utest']
 foreach t : tests
     test(
         'test_' + t.underscorify(),

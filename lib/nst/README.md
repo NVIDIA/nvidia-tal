@@ -612,6 +612,29 @@ producer stores it. A record with a definition but an empty identity is
 dropped (device not discovered yet) and counted `updates_no_identity`
 (`:1179-1185`); the stream starts with the first record that carries both.
 
+### Period of a value
+
+A third, optional trailing member states how often the producer updates
+the value:
+
+```c++
+uint32_t periodMs = 0; // producer's update period in ms; 0: not stated
+```
+
+It is the producer's own polling fact for the sensor: the cycle time for a
+sensor read on every cycle, the refresh limit for a sensor read in turn.
+The module does not act on it and does not send it (libnst's `SensorInfo`
+has no period); it keeps it with the registration and reports it in the
+device read-out as `sensorPeriodsMs`, one entry per entry of `sensorIds`,
+same order. A record that states a period other than the registered one
+updates it (the latest stated wins; a record that states none leaves it)
+and yields a read-out callback, one for every change made before the
+worker rebuilds the read-out; the registration and the wire are untouched.
+nvidia-tal is a static library, so each producer carries its own copy of
+the module: one that is not rebuilt against this header keeps working and
+states no period. The catalog `period` of the row stays the default
+of the device type; this value is what this producer does on this image.
+
 ### Lifetime of the identity view
 
 `identity` is a view into a buffer the producer owns. The view is taken
@@ -872,11 +895,13 @@ The API (`tal.hpp`; types in `nst/types.hpp`, namespace `tal::nst`):
   CPU, the serial; a device not yet described, its identity text; not the
   URN's device_id), `serialNumber` = `DeviceDetail.serial_number` as sent
   (empty for a schema that sends none), `catalogueRevision`, sorted
-  `sensorIds`, and `knobs` (announced knobs only: `type` as the spec
+  `sensorIds`, `sensorPeriodsMs` (the period the producer stated for each
+  sensor id, same order; 0 = not stated), and `knobs` (announced knobs only: `type` as the spec
   spells it, `locatorIndex` 0xFFFFFFFF, `name` the catalog knob name).
   `schemaId`, `deviceUuidv8`, `deviceId`, `sensorIds` and `knobs` are the
-  properties of `Telemetry.Nst.Device`; `serialNumber` and
-  `catalogueRevision` the module knows but the producer does not publish.
+  properties of `Telemetry.Nst.Device`; `serialNumber`,
+  `catalogueRevision` and `sensorPeriodsMs` the module knows but the
+  producer does not publish.
 - `onNstDeviceChanged(cb, post)`: one subscriber per process. The worker
   recomputes the readouts after every manifest-changing event (device or
   sensor registered or removed, detail changed, knob announced or

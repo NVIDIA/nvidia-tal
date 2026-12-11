@@ -1053,6 +1053,7 @@ SensorMeta NstModule::metaFrom(const TelemetryData& d)
     meta.identity = Identity{Identity::Tier::DeviceUuid,
                              std::string(d.identity)};
     meta.definition = *d.definition;
+    meta.periodMs = d.periodMs;
     return meta;
 }
 
@@ -1166,7 +1167,8 @@ void NstModule::bindKnobsOnAnchorLocked(const std::string& anchorPath,
 }
 
 /** Producer thread, contract v3 C.1. mutex_ held throughout: registry
- *  lookups and inserts only; the one post to the worker is a queue push.
+ *  lookups and inserts only; a post to the worker (a first sight, a changed
+ *  period) is a queue push.
  *  Log lines of a refused first sight are composed under the lock and
  *  written after it (N2); anything thrown is counted, never propagated. */
 void NstModule::updateRecord(const TelemetryData& d) noexcept
@@ -1220,6 +1222,12 @@ void NstModule::updateRecord(const TelemetryData& d) noexcept
                         {
                             pendingTelemetry_[held->second].value = value;
                         }
+                        if (d.periodMs != 0)
+                        {
+                            // the latest stated period, as after the load
+                            pendingTelemetry_[held->second].meta.periodMs =
+                                d.periodMs;
+                        }
                         ++counters_.updatesNotReady;
                         return;
                     }
@@ -1266,6 +1274,33 @@ void NstModule::updateRecord(const TelemetryData& d) noexcept
             }
         }
         reg = it->second;
+        if (d.definition != nullptr && d.periodMs != 0 &&
+            reg->meta.periodMs != d.periodMs)
+        {
+            // The producer polls this sensor at another rate now (nsmd moves
+            // a sensor to its priority loop when a later sensor shares its
+            // command): the latest stated period is the one reported. A
+            // record that states none (0) leaves the registered one. Two
+            // integer compares per record; the read-out is rebuilt on the
+            // worker, never here, and one queued rebuild covers every
+            // change made before it runs.
+            // The rebuild is queued before the period is taken: a post
+            // that throws leaves the period and the flag as they were, so
+            // the next record with this period tries again. The job runs
+            // after this lock is released, so it sees the flag set.
+            if (worker_ && !periodPublishQueued_)
+            {
+                worker_->post([this] {
+                    {
+                        std::lock_guard<std::mutex> queued(mutex_);
+                        periodPublishQueued_ = false;
+                    }
+                    publishReadouts();
+                });
+                periodPublishQueued_ = true;
+            }
+            reg->meta.periodMs = d.periodMs;
+        }
         const auto v = valueOf(d);
         if (!v)
         {
@@ -3329,8 +3364,10 @@ std::map<std::string, tal::nst::DeviceReadout> NstModule::readoutsLocked() const
     };
     for (const auto& [key, reg] : registry_)
     {
-        deviceOf(reg->meta.identity.value, reg->schema->schemaId, reg->deviceId)
-            .sensorIds.push_back(static_cast<int32_t>(reg->sensorId));
+        tal::nst::DeviceReadout& r = deviceOf(
+            reg->meta.identity.value, reg->schema->schemaId, reg->deviceId);
+        r.sensorIds.push_back(static_cast<int32_t>(reg->sensorId));
+        r.sensorPeriodsMs.push_back(reg->meta.periodMs);
     }
     for (const auto& [key, reg] : knobRegs_)
     {
@@ -3347,7 +3384,19 @@ std::map<std::string, tal::nst::DeviceReadout> NstModule::readoutsLocked() const
     }
     for (auto& [identity, r] : out)
     {
-        std::sort(r.sensorIds.begin(), r.sensorIds.end());
+        // Sorted by sensor id, each period staying beside its id.
+        std::vector<std::pair<int32_t, uint32_t>> sensors;
+        sensors.reserve(r.sensorIds.size());
+        for (size_t i = 0; i < r.sensorIds.size(); ++i)
+        {
+            sensors.emplace_back(r.sensorIds[i], r.sensorPeriodsMs[i]);
+        }
+        std::sort(sensors.begin(), sensors.end());
+        for (size_t i = 0; i < sensors.size(); ++i)
+        {
+            r.sensorIds[i] = sensors[i].first;
+            r.sensorPeriodsMs[i] = sensors[i].second;
+        }
         std::sort(
             r.knobs.begin(), r.knobs.end(),
             [](const tal::nst::KnobReadout& a, const tal::nst::KnobReadout& b) {

@@ -4630,40 +4630,74 @@ TEST_F(Knobs, RefusalBusyIsCountedAndLoggedByReason)
  *  which thread called post() and which thread ran the callback. */
 struct ReadoutSink
 {
-    std::mutex mutex;
-    std::deque<std::function<void()>> jobs;
-    std::set<std::thread::id> postThreads;
-    std::atomic<unsigned> posts{0};
-    std::atomic<bool> postThrows{false};
-    // written by the callback, read by the test thread: both run on it
-    std::vector<std::pair<tal::nst::DeviceReadout, bool>> events;
-    std::thread::id callbackThread;
+    /** What the callbacks touch. They hold it by shared pointer, not the
+     *  sink: a test that returns early on a failed assertion destroys its
+     *  sink before the fixture stops the module's worker, and a callback
+     *  still in flight must not reach a destroyed object. A queued job
+     *  holds the callback and so this state; the sink's destructor drops
+     *  the queue and closes it, so the state does not keep itself alive. */
+    struct State
+    {
+        std::mutex mutex;
+        bool closed = false; // under mutex: the sink is gone
+        std::deque<std::function<void()>> jobs;
+        std::set<std::thread::id> postThreads;
+        std::atomic<unsigned> posts{0};
+        std::atomic<bool> postThrows{false};
+        // written by the callback, read by the test thread: both run on it
+        std::vector<std::pair<tal::nst::DeviceReadout, bool>> events;
+        std::thread::id callbackThread;
+    };
+    std::shared_ptr<State> state = std::make_shared<State>();
+    std::atomic<unsigned>& posts = state->posts;
+    std::atomic<bool>& postThrows = state->postThrows;
+    std::vector<std::pair<tal::nst::DeviceReadout, bool>>& events =
+        state->events;
+    std::thread::id& callbackThread = state->callbackThread;
+
+    ReadoutSink() = default;
+    ReadoutSink(const ReadoutSink&) = delete;
+    ReadoutSink& operator=(const ReadoutSink&) = delete;
+    ~ReadoutSink()
+    {
+        std::deque<std::function<void()>> dropped;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->closed = true;
+            dropped.swap(state->jobs);
+        }
+        // destroyed here, outside the lock
+    }
 
     /** `probe` non-null: post() takes the module's lock through
      *  statistics() first, so a post made under mutex_ would deadlock and
      *  the test would time out instead of passing. */
     tal::nst::LoopPost post(NstModule* probe = nullptr)
     {
-        return [this, probe](std::function<void()> job) {
+        return [s = state, probe](std::function<void()> job) {
             if (probe != nullptr)
             {
                 (void)probe->statistics();
             }
-            if (postThrows)
+            if (s->postThrows)
             {
                 throw std::runtime_error("producer loop gone");
             }
-            std::lock_guard<std::mutex> lock(mutex);
-            postThreads.insert(std::this_thread::get_id());
-            jobs.push_back(std::move(job));
-            ++posts;
+            std::lock_guard<std::mutex> lock(s->mutex);
+            s->postThreads.insert(std::this_thread::get_id());
+            if (!s->closed)
+            {
+                s->jobs.push_back(std::move(job));
+            }
+            ++s->posts;
         };
     }
     tal::nst::DeviceReadoutChanged callback()
     {
-        return [this](const tal::nst::DeviceReadout& readout, bool removed) {
-            callbackThread = std::this_thread::get_id();
-            events.emplace_back(readout, removed);
+        return
+            [s = state](const tal::nst::DeviceReadout& readout, bool removed) {
+            s->callbackThread = std::this_thread::get_id();
+            s->events.emplace_back(readout, removed);
         };
     }
     /** Test thread: run every job posted so far; returns how many. */
@@ -4671,8 +4705,8 @@ struct ReadoutSink
     {
         std::deque<std::function<void()>> pending;
         {
-            std::lock_guard<std::mutex> lock(mutex);
-            pending.swap(jobs);
+            std::lock_guard<std::mutex> lock(state->mutex);
+            pending.swap(state->jobs);
         }
         for (auto& job : pending)
         {
@@ -4682,8 +4716,8 @@ struct ReadoutSink
     }
     std::set<std::thread::id> threadsThatPosted()
     {
-        std::lock_guard<std::mutex> lock(mutex);
-        return postThreads;
+        std::lock_guard<std::mutex> lock(state->mutex);
+        return state->postThreads;
     }
 };
 
@@ -4800,6 +4834,115 @@ TEST_F(Feed, DetailChangeYieldsOneCallbackWithTheNewDeviceId)
     EXPECT_FALSE(sink.events[1].second);
     EXPECT_EQ(sink.events[1].first.deviceId, kGpuGuid);
     EXPECT_EQ(sink.events[1].first.sensorIds.size(), 1u);
+}
+
+/** A record as `record()` builds it, with the producer's period stated. */
+static tal::TelemetryData periodRecord(const std::string& path,
+                                       const tal::nst::Definition* def,
+                                       std::string_view identity, double value,
+                                       uint32_t periodMs)
+{
+    tal::TelemetryData d = record(path, def, identity, value);
+    d.periodMs = periodMs;
+    return d;
+}
+
+TEST_F(Feed, ReadoutCarriesThePeriodTheProducerStatedBesideEachSensorId)
+{
+    // The registry is ordered by path: the larger id gets the path that
+    // sorts first, so the read-out must reorder and is seen to keep each
+    // period beside its own id.
+    const bool tempFirst = temp->idOffset < power->idOffset;
+    feed(m, periodRecord(tempFirst ? "/gpu0/a" : "/gpu0/b", power, kGpu0, 300.0,
+                         30000));
+    feed(m, periodRecord(tempFirst ? "/gpu0/b" : "/gpu0/a", temp, kGpu0, 40.0,
+                         150));
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 2; }));
+    const auto d = m.nstDevice(kGpu0);
+    ASSERT_TRUE(d.has_value());
+    ASSERT_EQ(d->sensorIds.size(), 2u);
+    ASSERT_EQ(d->sensorPeriodsMs.size(), 2u);
+    EXPECT_EQ(d->sensorIds[tempFirst ? 0 : 1],
+              static_cast<int32_t>(temp->idOffset));
+    EXPECT_EQ(d->sensorPeriodsMs[tempFirst ? 0 : 1], 150u);
+    EXPECT_EQ(d->sensorIds[tempFirst ? 1 : 0],
+              static_cast<int32_t>(power->idOffset));
+    EXPECT_EQ(d->sensorPeriodsMs[tempFirst ? 1 : 0], 30000u);
+    // the registration keeps it too
+    const auto meta = m.registration(NstModule::Key{
+        tempFirst ? "/gpu0/b" : "/gpu0/a", kSensorIface, "Value"});
+    ASSERT_TRUE(meta.has_value());
+    EXPECT_EQ(meta->periodMs, 150u);
+}
+
+TEST_F(Feed, ARecordWithoutAPeriodReportsZero)
+{
+    // a producer built before the field existed: eight-field records
+    feed(m, record("/gpu0/temp", temp, kGpu0, 40.0));
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 1; }));
+    const auto d = m.nstDevice(kGpu0);
+    ASSERT_TRUE(d.has_value());
+    EXPECT_EQ(d->sensorPeriodsMs, (std::vector<uint32_t>{0}));
+}
+
+TEST_F(Feed, APeriodChangeYieldsOneCallbackAndKeepsTheRegistration)
+{
+    ReadoutSink sink;
+    m.onNstDeviceChanged(sink.callback(), sink.post());
+    feed(m, periodRecord("/gpu0/temp", temp, kGpu0, 40.0, 30000));
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 1; }));
+    ASSERT_EQ(sink.run(), 1u);
+    EXPECT_EQ(sink.events[0].first.sensorPeriodsMs,
+              (std::vector<uint32_t>{30000}));
+    const auto registered = m.counters().registered;
+    // same key, same identity, another period: the sensor moved to the
+    // producer's fast loop
+    feed(m, periodRecord("/gpu0/temp", temp, kGpu0, 41.0, 150));
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 2; }));
+    // the same period again: nothing more to tell
+    feed(m, periodRecord("/gpu0/temp", temp, kGpu0, 42.0, 150));
+    std::this_thread::sleep_for(kReadoutSettle);
+    EXPECT_EQ(sink.posts, 2u);
+    ASSERT_EQ(sink.run(), 1u);
+    EXPECT_FALSE(sink.events[1].second);
+    EXPECT_EQ(sink.events[1].first.sensorIds, sink.events[0].first.sensorIds);
+    EXPECT_EQ(sink.events[1].first.sensorPeriodsMs,
+              (std::vector<uint32_t>{150}));
+    // not a new registration, no rebind: the wire saw nothing
+    EXPECT_EQ(m.counters().registered, registered);
+    EXPECT_EQ(m.counters().rebinds, 0u);
+}
+
+TEST_F(Feed, ARecordThatStatesNoPeriodLeavesTheRegisteredOne)
+{
+    ReadoutSink sink;
+    m.onNstDeviceChanged(sink.callback(), sink.post());
+    feed(m, periodRecord("/gpu0/temp", temp, kGpu0, 40.0, 150));
+    ASSERT_TRUE(waitFor([&] { return sink.posts == 1; }));
+    // another feeder of the same value that does not know the period
+    feed(m, record("/gpu0/temp", temp, kGpu0, 41.0));
+    std::this_thread::sleep_for(kReadoutSettle);
+    EXPECT_EQ(sink.posts, 1u);
+    const auto d = m.nstDevice(kGpu0);
+    ASSERT_TRUE(d.has_value());
+    EXPECT_EQ(d->sensorPeriodsMs, (std::vector<uint32_t>{150}));
+}
+
+TEST_F(Feed, PeriodsStayBesideTheirIdsWhenASensorIsWithdrawn)
+{
+    feed(m, periodRecord("/gpu0/temp", temp, kGpu0, 40.0, 150));
+    feed(m, periodRecord("/gpu0/power", power, kGpu0, 300.0, 30000));
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 2; }));
+    m.unregisterTelemetry("/gpu0/temp", kSensorIface, "Value");
+    ASSERT_TRUE(waitFor([&] {
+        const auto d = m.nstDevice(kGpu0);
+        return d && d->sensorIds.size() == 1;
+    }));
+    const auto d = m.nstDevice(kGpu0);
+    ASSERT_TRUE(d.has_value());
+    EXPECT_EQ(d->sensorIds,
+              (std::vector<int32_t>{static_cast<int32_t>(power->idOffset)}));
+    EXPECT_EQ(d->sensorPeriodsMs, (std::vector<uint32_t>{30000}));
 }
 
 TEST_F(Feed, LastRegistrationWithdrawnYieldsARemovedCallback)

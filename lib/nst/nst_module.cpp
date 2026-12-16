@@ -922,6 +922,10 @@ int NstModule::updateTelemetry(
                 return;
             }
             ++counters_.updates;
+            if (!streaming_.load(std::memory_order_acquire))
+            {
+                return; // counted; nothing is queued and nobody is woken
+            }
             std::lock_guard<std::mutex> qlock(queueMutex_);
             if (queue_.size() >= kQueueCapacity)
             {
@@ -941,18 +945,39 @@ int NstModule::updateTelemetry(
 void NstModule::updateAggregateTelemetry(
     std::vector<tal::TelemetryData>& telemetryData) noexcept
 {
-    const auto t0 = std::chrono::steady_clock::now();
-    const uint64_t cpu0 = threadCpuUs();
+    // While not streaming every record is still seen (a sensor and its
+    // device register at the first sight of their record, and every record
+    // is counted), but no value is queued, so there is no batch to end, no
+    // worker to wake and nothing to time.
+    const bool streaming = streaming_.load(std::memory_order_acquire);
+    const auto t0 = streaming ? std::chrono::steady_clock::now()
+                              : std::chrono::steady_clock::time_point{};
+    const uint64_t cpu0 = streaming ? threadCpuUs() : 0;
     for (const auto& d : telemetryData)
     {
         updateRecord(d); // noexcept: contains its own failures
     }
+    if (!streaming)
+    {
+        batchHeld_.store(false, std::memory_order_release);
+        return;
+    }
     contained(mutex_, counters_, [&] {
+        // The worker is woken for a batch that queued a value or left one
+        // with a registration that is waiting for its reading, or when the
+        // library still holds values no Dispatch has sent. A daemon polls
+        // many devices that are not streamed; their batches end here.
+        bool work = batchHeld_.exchange(false, std::memory_order_acq_rel);
+        work = work || pendingHint_.load(std::memory_order_acquire);
         {
             std::lock_guard<std::mutex> qlock(queueMutex_);
-            batchEnd_ = true;
+            work = work || !queue_.empty();
+            if (work)
+            {
+                batchEnd_ = true;
+            }
         }
-        if (worker_)
+        if (work && worker_)
         {
             worker_->wake();
         }
@@ -1280,9 +1305,14 @@ void NstModule::updateRecord(const TelemetryData& d) noexcept
             // reading exists, so the first poll of a sensor streams.
             reg->pending = std::pair{*v, d.timestamp};
             ++counters_.updatesNotReady;
+            batchHeld_.store(true, std::memory_order_release);
             return;
         }
         ++counters_.updates;
+        if (!streaming_.load(std::memory_order_acquire))
+        {
+            return; // counted; the worker would only drop it
+        }
         std::lock_guard<std::mutex> qlock(queueMutex_);
         if (queue_.size() >= kQueueCapacity)
         {
@@ -1522,8 +1552,21 @@ NstModule::State NstModule::currentState() const noexcept
     return s;
 }
 
+void NstModule::syncStreaming() noexcept
+{
+    streaming_.store(enabled_ && active_ && !suspended_,
+                     std::memory_order_release);
+}
+
+void NstModule::setPending(bool pending) noexcept
+{
+    pending_ = pending;
+    pendingHint_.store(pending, std::memory_order_release);
+}
+
 void NstModule::publishState() noexcept
 {
+    syncStreaming();
     const State now = currentState();
     if (now != lastPublished_)
     {
@@ -1934,7 +1977,7 @@ void NstModule::workerRegister(
             bool clamped = false;
             reg->reading->AddValue(
                 valueFor(reg->precision, pending->first, clamped));
-            pending_ = true;
+            setPending(true);
             ++addedSinceSuccess_;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -2157,7 +2200,7 @@ void NstModule::workerDrain() noexcept
             bool clamped = false;
             reg.reading->AddValue(valueFor(reg.precision, item.value, clamped));
             saturated += clamped ? 1 : 0;
-            pending_ = true;
+            setPending(true);
             ++added;
             ++addedSinceSuccess_;
         }
@@ -2191,14 +2234,14 @@ void NstModule::workerDispatch() noexcept
 {
     if (!nst_ || !enabled_ || !active_ || suspended_)
     {
-        pending_ = false;
+        setPending(false);
         return;
     }
     if (!pending_)
     {
         return;
     }
-    pending_ = false;
+    setPending(false);
     bool sent = false;
     try
     {
@@ -2294,7 +2337,7 @@ void NstModule::resetReadings() noexcept
         }
     }
     addedSinceSuccess_ = 0;
-    pending_ = false;
+    setPending(false);
     if (lost != 0)
     {
         failure(Fail::Registration,
@@ -2388,7 +2431,7 @@ void NstModule::flushPending() noexcept
     // Non-fatal: a refused flush only counts when there was a batch to send;
     // with nothing pending the library legitimately has nothing to dispatch.
     const bool hadPending = pending_;
-    pending_ = false;
+    setPending(false);
     bool sent = false;
     try
     {
@@ -2554,6 +2597,7 @@ void NstModule::workerApplyConfig(bool enabled, std::string endpoint,
         lastPublished_ = currentState();
         state_ = lastPublished_;
     }
+    syncStreaming();
     if (!enabled_)
     {
         worker_->cancelRecovery();
@@ -3112,7 +3156,7 @@ void NstModule::failure(Fail kind, std::string_view what) noexcept
         if (++consecutiveFailures_ >= kMaxConsecutiveFailures && !suspended_)
         {
             suspended_ = true;
-            pending_ = false;
+            setPending(false);
             worker_->armRecovery(recoveryBackoff_);
             logLine(
                 LogLevel::Error,

@@ -828,6 +828,10 @@ class NstModule : public TelemetryHandler
     /** Worker thread: copy currentState() to state_ under mutex_ if it
      *  changed since the last publish. */
     void publishState() noexcept;
+    /** Worker thread: derive streaming_ from the flags. */
+    void syncStreaming() noexcept;
+    /** Worker thread: set pending_ and its copy for the producer path. */
+    void setPending(bool pending) noexcept;
     /** Worker thread, after each Dispatch: copy the library's statistics
      *  into libStats_ (nst_api.h documents GetStatisticsCounter as a
      *  per-instance read, not as callable from other threads). */
@@ -908,6 +912,22 @@ class NstModule : public TelemetryHandler
     std::deque<Item> queue_;
     bool batchEnd_ = false;
     mutable std::mutex queueMutex_;
+
+    /** True while values are being streamed (enabled, active, not
+     *  suspended). Written by the worker whenever one of those flags moves
+     *  (syncStreaming), read by the producer path, which then neither queues
+     *  a value nor wakes the worker: a module that is not streaming costs
+     *  the daemon's loop the registry lookup and the counters only. */
+    std::atomic<bool> streaming_{false};
+    /** Copy of pending_ for the producer path: values are in the library
+     *  that no Dispatch has sent yet, so the end of a batch must still reach
+     *  the worker when the batch itself queued nothing. */
+    std::atomic<bool> pendingHint_{false};
+    /** Set on the producer path when a record of the current batch left a
+     *  value with a registration that has no reading yet (the worker adds it
+     *  once the reading exists): the end of that batch must reach the worker
+     *  although nothing was queued. Cleared at the end of the batch. */
+    std::atomic<bool> batchHeld_{false};
 
     // --- worker-owned (no lock: touched only on the worker thread) ---
     std::unique_ptr<Worker> worker_;

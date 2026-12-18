@@ -151,7 +151,7 @@ struct FakeReading : ::nst::Reading
 
 struct FakeDevice : ::nst::Device
 {
-    explicit FakeDevice(FakeNst& owner) : owner(owner) {}
+    FakeDevice(FakeNst& owner, size_t index) : owner(owner), index(index) {}
     void AddSensor(::nst::SensorInfo) override;
     void RemoveSensor(int32_t) override;
     ::nst::Reading* AcquireReading(int32_t, ::nst::Nst::Precision,
@@ -171,15 +171,20 @@ struct FakeDevice : ::nst::Device
                        ::nst::PowerKnobCallback,
                        ::nst::PowerKnobQueryCallback) override
     {}
-    // Added by zapp main 5d3df0df (schema database, partial manifest); the
-    // module does not call either, the fake only has to be concrete.
-    void DispatchSensorManifest(const int32_t*, size_t) override {}
+    // The module's manifest path: one part of a round. Recorded in the
+    // owner's log; like the library it refuses an id the device does not
+    // have.
+    void DispatchSensorManifest(const int32_t* ids, size_t count) override;
+    // The module does not call it; the fake only has to be concrete.
     std::optional<::nst::SchemaSensor>
         FindSensor(std::string_view, std::string_view) const override
     {
         return std::nullopt;
     }
     FakeNst& owner;
+    const size_t index;        // position in FakeNst::devices (creation order)
+    std::set<int32_t> sensors; // added and not removed; FakeNst::mutex
+    std::atomic<bool> removed{false}; // RemoveDevice was called on it
 };
 
 /** Dispatch result and throw are set by the test; everything the module
@@ -226,7 +231,43 @@ struct FakeNst : ::nst::Nst
         --inHang;
     }
     std::atomic<uint64_t> dispatches{0};
-    std::atomic<uint64_t> manifests{0};
+    // Nst::DispatchManifest calls: the module never sends the whole
+    // manifest in one call.
+    std::atomic<size_t> wholeManifests{0};
+    // Device::DispatchSensorManifest calls, refused ones included, and
+    // those made on a device after RemoveDevice (never allowed).
+    std::atomic<size_t> manifestParts{0};
+    std::atomic<size_t> partsAfterRemove{0};
+    /** This one call (counted from 0) throws; -1: none. */
+    std::atomic<ssize_t> manifestThrowsOnPart{-1};
+    /** One accepted DispatchSensorManifest call. `round` is roundTag() at
+     *  the call (a test sets it to the module's count of completed rounds,
+     *  so the parts of one round carry one tag). */
+    struct ManifestPart
+    {
+        size_t device = 0; // FakeDevice::index
+        std::vector<int32_t> ids;
+        size_t round = 0;
+        std::chrono::steady_clock::time_point at;
+    };
+    std::vector<ManifestPart> parts; // mutex
+    std::function<size_t()> roundTag;
+    /** Runs on the worker inside every DispatchSensorManifest, before the
+     *  outcome is decided, with the call's number (from 0): a test's way
+     *  into a round in progress. Set before the round starts. */
+    std::function<void(size_t)> onManifestPart;
+    std::vector<ManifestPart> partLog() const
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return parts;
+    }
+    /** The ids device `index` holds now, ascending. */
+    std::vector<int32_t> sensorsOf(size_t index) const
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto& have = devices.at(index)->sensors;
+        return {have.begin(), have.end()};
+    }
     std::atomic<uint64_t> adds{0};
     // every value handed to AddValue, as a double, in order (under mutex)
     std::vector<double> values;
@@ -342,24 +383,24 @@ struct FakeNst : ::nst::Nst
         {
             return nullptr;
         }
-        devices.push_back(std::make_unique<FakeDevice>(*this));
+        std::lock_guard<std::mutex> lock(mutex);
+        devices.push_back(std::make_unique<FakeDevice>(*this, devices.size()));
         return devices.back().get();
     }
-    void RemoveDevice(::nst::Device*) override
+    void RemoveDevice(::nst::Device* device) override
     {
         if (removeDeviceThrows)
         {
             throw std::runtime_error("RemoveDevice refused");
         }
+        // The fake keeps the object, so a later call on it is seen, not
+        // a use after free.
+        static_cast<FakeDevice*>(device)->removed = true;
         ++removedDevices;
     }
     void DispatchManifest() override
     {
-        if (manifestThrows)
-        {
-            throw std::runtime_error("DispatchManifest refused");
-        }
-        ++manifests;
+        ++wholeManifests;
     }
     // Added by zapp main 5d3df0df; unused by the module (own schema database).
     void
@@ -429,16 +470,51 @@ void FakeDevice::AddSensor(::nst::SensorInfo info)
     }
     ++owner.addSensors;
     std::lock_guard<std::mutex> lock(owner.mutex);
+    sensors.insert(info.sensor_id);
     owner.sensorInfos.push_back(std::move(info));
 }
 
-void FakeDevice::RemoveSensor(int32_t)
+void FakeDevice::RemoveSensor(int32_t id)
 {
     ++owner.removes;
     if (owner.removeThrows)
     {
         throw std::runtime_error("RemoveSensor refused");
     }
+    std::lock_guard<std::mutex> lock(owner.mutex);
+    sensors.erase(id);
+}
+
+void FakeDevice::DispatchSensorManifest(const int32_t* ids, size_t count)
+{
+    const size_t call = owner.manifestParts++;
+    if (removed)
+    {
+        ++owner.partsAfterRemove;
+    }
+    if (owner.onManifestPart)
+    {
+        owner.onManifestPart(call);
+    }
+    if (owner.manifestThrows ||
+        owner.manifestThrowsOnPart == static_cast<ssize_t>(call))
+    {
+        throw std::runtime_error("DispatchSensorManifest refused");
+    }
+    FakeNst::ManifestPart part;
+    part.device = index;
+    part.ids.assign(ids, ids + count);
+    part.round = owner.roundTag ? owner.roundTag() : 0;
+    part.at = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(owner.mutex);
+    for (const int32_t id : part.ids)
+    {
+        if (sensors.count(id) == 0)
+        {
+            throw std::runtime_error("sensor was not added to the device");
+        }
+    }
+    owner.parts.push_back(std::move(part));
 }
 
 void FakeReading::AddValue(Precision value)
@@ -1212,14 +1288,22 @@ TEST_F(SendFailure, SuspendedIsStillRunningButNotConnected)
 TEST_F(SendFailure, RecoverySucceedsAndSendsManifest)
 {
     suspend();
-    const auto manifests = fake.manifests.load();
+    // A change still waiting for its debounce (the fixture's registration)
+    // is handled now, so the round counted below is the recovery's.
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(drained(m));
+    const auto manifests = m.counters().manifests;
+    const auto parts = fake.manifestParts.load();
     fake.dispatchOk = true;
     m.runRecoveryNowForTest();
     ASSERT_TRUE(waitFor([&] { return m.counters().recoveries == 1; }));
     EXPECT_FALSE(m.suspendedForTest());
     EXPECT_FALSE(m.sendFailingForTest());
     EXPECT_TRUE(m.streaming());
-    EXPECT_EQ(fake.manifests, manifests + 1);
+    // One round of one part (one sensor), sent by the recovery itself.
+    EXPECT_EQ(m.counters().manifests, manifests + 1);
+    EXPECT_EQ(fake.manifestParts, parts + 1);
+    EXPECT_EQ(fake.wholeManifests, 0u);
 
     push();
     ASSERT_TRUE(waitFor([&] { return m.counters().dispatches == 1; }));
@@ -1461,16 +1545,21 @@ TEST_F(SendFailure, InvalidEndpointIsRejectedAndCounted)
 
 TEST_F(SendFailure, EndpointChangeRepointsAndAnnouncesAgain)
 {
-    const auto manifests = fake.manifests.load();
+    // A change still waiting for its debounce (the fixture's registration)
+    // is handled now, so the rounds counted below are the configuration's.
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(drained(m));
+    const auto manifests = m.counters().manifests;
     // The same configuration again: counted, nothing re-armed or announced.
     m.applyConfig(true, "udp://127.0.0.1:5000");
     ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 2; }));
-    EXPECT_EQ(fake.manifests, manifests);
+    EXPECT_EQ(m.counters().manifests, manifests);
     EXPECT_EQ(fake.configValues(::nst::ConfigKey::ENDPOINT_URL).size(), 1u);
     m.applyConfig(true, "udp://127.0.0.1:5001");
     ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 3; }));
     EXPECT_TRUE(m.streaming());
-    EXPECT_EQ(fake.manifests, manifests + 1);
+    // The new listener gets the manifest at once: a round of one part.
+    EXPECT_EQ(m.counters().manifests, manifests + 1);
     const auto urls = fake.configValues(::nst::ConfigKey::ENDPOINT_URL);
     ASSERT_EQ(urls.size(), 2u);
     EXPECT_EQ(std::get<std::string>(urls[1]), "udp://127.0.0.1:5001");
@@ -3017,11 +3106,18 @@ TEST_F(SendFailure, SetConfigFailureLeavesTheModuleInactive)
 
 TEST_F(SendFailure, ManifestFailureIsCounted)
 {
+    m.runManifestDebounceNowForTest(); // the fixture's registration
+    ASSERT_TRUE(drained(m));
     fake.manifestThrows = true;
     const auto before = m.counters().failures;
+    const auto manifests = m.counters().manifests;
     m.applyConfig(true, "udp://127.0.0.1:5001"); // re-point: manifest now
     ASSERT_TRUE(waitFor([&] { return m.counters().failures == before + 1; }));
     EXPECT_TRUE(m.streaming()); // a manifest failure never suspends
+    ASSERT_TRUE(drained(m));
+    // The round with the refused part is not a completed one.
+    EXPECT_EQ(m.counters().manifests, manifests);
+    EXPECT_EQ(m.statistics().at("nst.manifests"), manifests);
 }
 
 TEST_F(SendFailure, RecoveryWhenNotSuspendedIsANoOp)
@@ -3954,12 +4050,11 @@ TEST_F(Feed, DescribeAfterBindReAddsTheSensorsOnceAndSendsOneManifest)
     ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 2; }));
     EXPECT_EQ(fake.lastDetail()->id, kGpu0); // fallback until described
     EXPECT_EQ(fake.lastDetail()->model_name, "gpu");
-    // Let the registration manifest go out (debounce), then count.
-    ASSERT_TRUE(waitFor([&] { return fake.manifests >= 2; },
-                        std::chrono::milliseconds(3000)));
-    std::this_thread::sleep_for(NstModule::kManifestDebounce +
-                                std::chrono::milliseconds(200));
-    const auto manifestsBefore = fake.manifests.load();
+    // Let the registration manifest go out (its debounce handled now),
+    // then count: the round at switch-on and the registration's.
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 2; }));
+    const auto manifestsBefore = m.counters().manifests;
     const auto addsBefore = fake.addSensors.load();
     m.describeDevice(kGpu0, tal::nst::DeviceInfo{kGpuGuid, "TBD", {}});
     ASSERT_TRUE(waitFor([&] { return m.counters().detailUpdates == 1; }));
@@ -3969,12 +4064,19 @@ TEST_F(Feed, DescribeAfterBindReAddsTheSensorsOnceAndSendsOneManifest)
     EXPECT_EQ(fake.acquires, 2u);
     EXPECT_EQ(fake.lastDetail()->id, kGpuGuid);
     EXPECT_EQ(fake.lastDetail()->model_name, "TBD");
-    // ... and one manifest after the debounce, not one per sensor.
-    ASSERT_TRUE(waitFor([&] { return fake.manifests == manifestsBefore + 1; },
-                        std::chrono::milliseconds(3000)));
-    std::this_thread::sleep_for(NstModule::kManifestDebounce +
-                                std::chrono::milliseconds(200));
-    EXPECT_EQ(fake.manifests, manifestsBefore + 1);
+    // ... and one manifest for the change, not one per sensor: the
+    // pending debounce handled now gives one round, and nothing is
+    // pending after it.
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(
+        waitFor([&] { return m.counters().manifests == manifestsBefore + 1; }));
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(m.counters().manifests, manifestsBefore + 1);
+    // Both sensors in one part, carrying the described detail.
+    const auto log = fake.partLog();
+    ASSERT_FALSE(log.empty());
+    EXPECT_EQ(log.back().ids.size(), 2u);
     EXPECT_EQ(readouts(m).begin()->second.deviceId, kGpuGuid);
 }
 
@@ -5653,4 +5755,470 @@ TEST(NotStreaming, ABatchWithNothingToStreamEndsOnTheProducerThread)
     m.updateAggregateTelemetry(streamed);
     ASSERT_TRUE(waitFor([&] { return m.counters().dispatches >= 1; }));
     EXPECT_GE(m.counters().valuesAdded, 1u);
+}
+
+// --- the sensor manifest, sent by the module in parts (one device at a
+// time, kManifestChunkSensors entries a tick) instead of by the library in
+// one call ---
+
+namespace
+{
+
+/** Devices with many sensors on the fake library, streaming off until a
+ *  test switches it on. The fake's devices are numbered in the order their
+ *  first sensor registers; a round announces them in identity order. */
+struct Manifest : public ::testing::Test
+{
+    FakeNst fake;
+    NstModule m{kCatalogue};
+    // Identity order: kGpu1 < kGpu0 < kLast.
+    static constexpr const char* kLast = "f1e2d3c4-0000-4000-8000-0000000000aa";
+    static constexpr const char* kEndpoint = "udp://127.0.0.1:5000";
+    // The longest a batch of several hundred registrations may take to
+    // reach the library (a loaded host, a sanitizer build).
+    static constexpr std::chrono::milliseconds kRegistrationWait{10000};
+    size_t registered = 0;
+
+    void SetUp() override
+    {
+        m.setLibraryFactoryForTest(fake.factory());
+        ASSERT_TRUE(initLoaded(m, "nsmd"));
+        // Every part carries the number of rounds completed when it was
+        // sent: the parts of round n are those tagged n.
+        fake.roundTag = [this] {
+            return static_cast<size_t>(m.counters().manifests);
+        };
+    }
+
+    static std::string path(const std::string& uuid, size_t n)
+    {
+        return "/" + uuid + "/s" + std::to_string(n);
+    }
+
+    /** Sensor `n` of the device (0..511): the 256 slots of the gpu tavg
+     *  row, then those of the power row. */
+    static SensorMeta sensor(const std::string& uuid, size_t n)
+    {
+        SensorMeta meta;
+        meta.identity = Identity{Identity::Tier::DeviceUuid, uuid};
+        meta.definition = n < 256 ? tal::nst::gpu::tavg : tal::nst::gpu::power;
+        meta.slot = static_cast<uint32_t>(n % 256);
+        return meta;
+    }
+
+    /** Register sensors [from, from + count) of the device and wait until
+     *  the library has them. */
+    void add(const std::string& uuid, size_t count, size_t from = 0)
+    {
+        for (size_t n = from; n < from + count; ++n)
+        {
+            ASSERT_TRUE(m.registerTelemetry(path(uuid, n), "i", "Value",
+                                            sensor(uuid, n)));
+        }
+        registered += count;
+        ASSERT_TRUE(waitFor([&] {
+            return m.counters().libraryRegistered == registered;
+        }, kRegistrationWait));
+    }
+
+    /** Handle a change still waiting for its debounce now, and run the
+     *  worker's queue to the end. */
+    void settle()
+    {
+        m.runManifestDebounceNowForTest();
+        ASSERT_TRUE(drained(m));
+    }
+
+    /** The accepted parts tagged `round`, in the order sent. */
+    std::vector<FakeNst::ManifestPart> partsOf(size_t round) const
+    {
+        std::vector<FakeNst::ManifestPart> out;
+        for (auto& part : fake.partLog())
+        {
+            if (part.round == round)
+            {
+                out.push_back(std::move(part));
+            }
+        }
+        return out;
+    }
+
+    /** `parts` announce every sensor the library holds of every device
+     *  that is not removed, each exactly once and ascending per device, in
+     *  parts of at most kManifestChunkSensors entries, one device after
+     *  the other. */
+    void expectComplete(const std::vector<FakeNst::ManifestPart>& parts)
+    {
+        std::map<size_t, std::vector<int32_t>> sent;
+        std::vector<size_t> order;
+        for (const auto& part : parts)
+        {
+            EXPECT_FALSE(part.ids.empty());
+            EXPECT_LE(part.ids.size(), NstModule::kManifestChunkSensors);
+            if (order.empty() || order.back() != part.device)
+            {
+                order.push_back(part.device);
+            }
+            auto& ids = sent[part.device];
+            ids.insert(ids.end(), part.ids.begin(), part.ids.end());
+        }
+        // One device after the other: none comes back later in the round.
+        EXPECT_EQ(order.size(), sent.size());
+        size_t live = 0;
+        for (size_t d = 0; d < fake.devices.size(); ++d)
+        {
+            if (fake.devices[d]->removed)
+            {
+                EXPECT_EQ(sent.count(d), 0u) << "removed device " << d;
+                continue;
+            }
+            ++live;
+            // sensorsOf is ascending and free of duplicates, so equality
+            // means every id once and in order.
+            EXPECT_EQ(sent[d], fake.sensorsOf(d)) << "device " << d;
+        }
+        EXPECT_EQ(sent.size(), live);
+    }
+
+    static std::vector<size_t>
+        sizes(const std::vector<FakeNst::ManifestPart>& parts)
+    {
+        std::vector<size_t> out;
+        for (const auto& part : parts)
+        {
+            out.push_back(part.ids.size());
+        }
+        return out;
+    }
+};
+
+} // namespace
+
+TEST_F(Manifest, ARoundCoversEverySensorOfEveryDeviceOnceInChunks)
+{
+    add(kGpu0, 300); // fake device 0
+    add(kGpu1, 5);   // fake device 1
+    add(kLast, 130); // fake device 2
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests >= 1; }));
+    const auto round = partsOf(0);
+    expectComplete(round);
+    // Identity order kGpu1, kGpu0, kLast, at most 128 entries a tick and a
+    // part never spans two devices: 5 + 123, then 128, then 49 + 79, then
+    // 51.
+    EXPECT_EQ(sizes(round), (std::vector<size_t>{5, 123, 128, 49, 79, 51}));
+    ASSERT_EQ(round.size(), 6u);
+    EXPECT_EQ(round[0].device, 1u);
+    EXPECT_EQ(round[1].device, 0u);
+    EXPECT_EQ(round[5].device, 2u);
+    // The first tick is the switch-on itself; the next ones wait for the
+    // timer. A timer never fires early, but its delay counts from the
+    // start of the tick and the stamp is taken inside it, so the bound
+    // checked is half the gap: enough to tell a tick from a burst.
+    EXPECT_GE(round[2].at - round[1].at, NstModule::kManifestGap / 2);
+    EXPECT_GE(round[3].at - round[2].at, NstModule::kManifestGap / 2);
+    EXPECT_GE(round[5].at - round[4].at, NstModule::kManifestGap / 2);
+    EXPECT_EQ(fake.wholeManifests, 0u);
+    EXPECT_EQ(m.counters().failures, 0u);
+}
+
+TEST_F(Manifest, TheLibrarysAutomaticManifestSendIsOff)
+{
+    add(kGpu0, 1);
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 1; }));
+    m.applyConfig(true, "udp://127.0.0.1:5001"); // re-applied at a re-point
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 2; }));
+    const auto autoSend =
+        fake.configValues(::nst::ConfigKey::MANIFEST_AUTO_SEND);
+    ASSERT_EQ(autoSend.size(), 2u);
+    EXPECT_FALSE(std::get<bool>(autoSend[0]));
+    EXPECT_FALSE(std::get<bool>(autoSend[1]));
+    // The library's interval is not set either: the repeat is the module's.
+    EXPECT_TRUE(
+        fake.configValues(::nst::ConfigKey::MANIFEST_INTERVAL_MS).empty());
+    settle();
+    EXPECT_EQ(fake.wholeManifests, 0u);
+    EXPECT_GE(fake.manifestParts, 2u); // one part at each of the two starts
+}
+
+TEST_F(Manifest, AChangeDuringARoundIsFollowedByAFullRound)
+{
+    // Sensor 0 (tavg, slot 0) has the lowest id of all: registered while
+    // the round is past the first part, it is behind the round's position.
+    add(kGpu0, 400, 1);
+    settle();
+    fake.onManifestPart = [this](size_t call) {
+        if (call == 0)
+        {
+            // On the worker, inside the first part: a sensor behind the
+            // round's position, a new device, and the change's debounce
+            // handled right after this part.
+            m.registerTelemetry(path(kGpu0, 0), "i", "Value", sensor(kGpu0, 0));
+            m.registerTelemetry(path(kGpu1, 0), "i", "Value", sensor(kGpu1, 0));
+            m.runManifestDebounceNowForTest();
+        }
+    };
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 2; }));
+    // The round in progress was not started again: it announced each of
+    // the 400 sensors it began with exactly once ...
+    const auto first = partsOf(0);
+    EXPECT_EQ(sizes(first), (std::vector<size_t>{128, 128, 128, 16}));
+    std::set<int32_t> seen;
+    for (const auto& part : first)
+    {
+        EXPECT_EQ(part.device, 0u);
+        for (const int32_t id : part.ids)
+        {
+            EXPECT_TRUE(seen.insert(id).second) << "sensor " << id << " twice";
+        }
+    }
+    EXPECT_EQ(seen.size(), 400u);
+    // ... and the round that followed it is complete: both new sensors too.
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 402; }));
+    const auto second = partsOf(1);
+    expectComplete(second);
+    size_t entries = 0;
+    for (const size_t n : sizes(second))
+    {
+        entries += n;
+    }
+    EXPECT_EQ(entries, 402u);
+    // One round for the change, not one per changed sensor.
+    settle();
+    EXPECT_EQ(m.counters().manifests, 2u);
+    EXPECT_EQ(m.counters().failures, 0u);
+}
+
+TEST_F(Manifest, SwitchOffDuringARoundStopsItAndSwitchOnStartsAFreshOne)
+{
+    add(kGpu0, 400);
+    settle();
+    // Shared with the hook, which the fake keeps past this test body.
+    auto switchOff = std::make_shared<std::atomic<bool>>(true);
+    fake.onManifestPart = [this, switchOff](size_t) {
+        if (switchOff->exchange(false))
+        {
+            m.applyConfig(false, kEndpoint); // inside the first part
+        }
+    };
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 2; }));
+    EXPECT_FALSE(m.streaming());
+    // Stopped: the round timer is disarmed (firing it now does nothing),
+    // the round is not counted, and what went out is less than the whole.
+    m.runManifestRoundTimerNowForTest();
+    ASSERT_TRUE(drained(m));
+    const auto stopped = fake.partLog();
+    size_t entries = 0;
+    for (const auto& part : stopped)
+    {
+        entries += part.ids.size();
+    }
+    EXPECT_LT(entries, 400u);
+    EXPECT_EQ(m.counters().manifests, 0u);
+    m.runManifestRoundTimerNowForTest();
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(fake.partLog().size(), stopped.size());
+
+    // Switched on again: a round from the first sensor, complete.
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 1; }));
+    auto fresh = fake.partLog();
+    fresh.erase(fresh.begin(),
+                fresh.begin() + static_cast<std::ptrdiff_t>(stopped.size()));
+    expectComplete(fresh);
+    EXPECT_EQ(sizes(fresh), (std::vector<size_t>{128, 128, 128, 16}));
+    EXPECT_EQ(fresh.front().ids.front(), fake.sensorsOf(0).front());
+    EXPECT_EQ(m.counters().failures, 0u);
+}
+
+TEST_F(Manifest, ARemovedDeviceIsNeverTouchedAfterRemoval)
+{
+    add(kGpu0, 300); // fake device 0, announced second
+    add(kGpu1, 5);   // fake device 1, announced first
+    add(kLast, 130); // fake device 2, announced last
+    settle();
+    fake.onManifestPart = [this](size_t call) {
+        if (call == 0)
+        {
+            // Inside the first part, the round still before both: the last
+            // device goes (every sensor withdrawn, RemoveDevice), and so
+            // does the sensor of kGpu0 with the highest id (tavg, slot
+            // 255), which the round reaches last.
+            for (size_t n = 0; n < 130; ++n)
+            {
+                m.unregisterTelemetry(path(kLast, n), "i", "Value");
+            }
+            m.unregisterTelemetry(path(kGpu0, 255), "i", "Value");
+        }
+    };
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests >= 1; }));
+    EXPECT_EQ(fake.removedDevices, 1u);
+    EXPECT_TRUE(fake.devices[2]->removed);
+    // The round went on over the devices as they were at each tick: no
+    // call on the removed device, no part naming the withdrawn sensor
+    // (the library would have refused it: no failure).
+    EXPECT_EQ(fake.partsAfterRemove, 0u);
+    EXPECT_EQ(m.counters().failures, 0u);
+    expectComplete(partsOf(0));
+    EXPECT_EQ(sizes(partsOf(0)), (std::vector<size_t>{5, 123, 128, 48}));
+    // The round for the change, and the periodic one after it: the same.
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests >= 2; }));
+    const auto rounds = m.counters().manifests;
+    m.runManifestRoundTimerNowForTest();
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == rounds + 1; }));
+    expectComplete(partsOf(rounds));
+    EXPECT_EQ(fake.partsAfterRemove, 0u);
+    EXPECT_EQ(m.counters().failures, 0u);
+}
+
+TEST_F(Manifest, ARefusedPartIsCountedAndTheRoundGoesOn)
+{
+    add(kGpu0, 300);
+    add(kGpu1, 5);
+    add(kLast, 130);
+    settle();
+    fake.manifestThrowsOnPart = 2; // the second part of kGpu0, 128 entries
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return fake.manifestParts == 6; }));
+    ASSERT_TRUE(drained(m));
+    // Counted once, never a suspension; the parts after it still went out.
+    EXPECT_EQ(m.counters().failures, 1u);
+    EXPECT_TRUE(m.streaming());
+    EXPECT_FALSE(m.suspendedForTest());
+    EXPECT_EQ(sizes(fake.partLog()), (std::vector<size_t>{5, 123, 49, 79, 51}));
+    // A round with a refused part is not a completed one ...
+    EXPECT_EQ(m.counters().manifests, 0u);
+    // ... and the periodic round is armed after it: the next one is whole.
+    fake.manifestThrowsOnPart = -1;
+    const auto before = fake.partLog().size();
+    m.runManifestRoundTimerNowForTest();
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 1; }));
+    auto next = fake.partLog();
+    next.erase(next.begin(),
+               next.begin() + static_cast<std::ptrdiff_t>(before));
+    expectComplete(next);
+    EXPECT_EQ(m.counters().failures, 1u);
+}
+
+TEST_F(Manifest, ThePeriodicRoundRepeatsWithoutPublishingTheReadout)
+{
+    add(kGpu0, 200);
+    add(kGpu1, 3);
+    settle();
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 1; }));
+    const auto readouts = m.counters().readoutUpdates;
+    // The round timer is armed for the repeat after a round; fired now,
+    // it gives a whole round, twice in a row, and the read-out is not
+    // recomputed (nothing changed).
+    for (size_t round = 1; round <= 2; ++round)
+    {
+        m.runManifestRoundTimerNowForTest();
+        ASSERT_TRUE(
+            waitFor([&] { return m.counters().manifests == round + 1; }));
+        expectComplete(partsOf(round));
+        EXPECT_EQ(sizes(partsOf(round)), (std::vector<size_t>{3, 125, 75}));
+    }
+    EXPECT_EQ(m.counters().readoutUpdates, readouts);
+    EXPECT_EQ(m.statistics().at("nst.manifests"), 3u);
+    // Switched off: no repeat is armed.
+    m.applyConfig(false, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 2; }));
+    const auto parts = fake.manifestParts.load();
+    m.runManifestRoundTimerNowForTest();
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(fake.manifestParts, parts);
+    EXPECT_EQ(m.counters().manifests, 3u);
+    EXPECT_EQ(fake.wholeManifests, 0u);
+}
+
+TEST_F(Manifest, ANewSensorIsAnnouncedAlsoWhenItsReadingIsNotAcquired)
+{
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 1; }));
+    // The library takes the sensor but hands back no reading: the sensor
+    // is in the manifest, so the change is announced after the debounce
+    // although the registration is still waiting for its reading.
+    fake.acquireFails = true;
+    ASSERT_TRUE(
+        m.registerTelemetry(path(kGpu0, 0), "i", "Value", sensor(kGpu0, 0)));
+    ASSERT_TRUE(waitFor([&] { return fake.addSensors == 1; }));
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(m.counters().libraryRegistered, 0u);
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 2; }));
+    ASSERT_EQ(partsOf(1).size(), 1u);
+    EXPECT_EQ(partsOf(1)[0].ids, fake.sensorsOf(0));
+    EXPECT_EQ(fake.sensorsOf(0).size(), 1u);
+
+    // The retry adds the same sensor again and still gets no reading:
+    // nothing new in the manifest, so no change is pending.
+    m.runRecoveryNowForTest();
+    ASSERT_TRUE(waitFor([&] { return fake.addSensors == 2; }));
+    ASSERT_TRUE(drained(m));
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(m.counters().manifests, 2u);
+
+    // The library throws while the reading is acquired: the registration
+    // is refused for good, but the sensor it added is announced too.
+    fake.acquireFails = false;
+    fake.acquireThrows = true;
+    ASSERT_TRUE(
+        m.registerTelemetry(path(kGpu0, 1), "i", "Value", sensor(kGpu0, 1)));
+    ASSERT_TRUE(waitFor(
+        [&] { return m.counters().registrationsRefusedPermanent == 1; }));
+    ASSERT_TRUE(drained(m));
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 3; }));
+    ASSERT_EQ(partsOf(2).size(), 1u);
+    EXPECT_EQ(partsOf(2)[0].ids, fake.sensorsOf(0));
+    EXPECT_EQ(fake.sensorsOf(0).size(), 2u);
+}
+
+TEST(NstModule, ManifestTimerHooksDoNothingWithoutAWorker)
+{
+    FakeNst fake;
+    NstModule m(kCatalogue);
+    m.setLibraryFactoryForTest(fake.factory());
+    // Before namespaceInit there is no worker to run them on ...
+    m.runManifestRoundTimerNowForTest();
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(initLoaded(m, "nsmd"));
+    // ... and with a worker but nothing armed they send nothing.
+    m.runManifestRoundTimerNowForTest();
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(fake.manifestParts, 0u);
+    EXPECT_EQ(m.counters().manifests, 0u);
+}
+
+TEST_F(Manifest, ActivationAfterARejectedApplyStartsARound)
+{
+    add(kGpu0, 2);
+    settle();
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 1; }));
+    m.applyConfig(false, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 2; }));
+    // The library rejects ACTIVE: enabled, same endpoint, but inactive.
+    fake.setConfigThrowsOnKey = static_cast<int>(::nst::ConfigKey::ACTIVE);
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().failures == 1; }));
+    ASSERT_TRUE(drained(m));
+    EXPECT_FALSE(m.streaming());
+    EXPECT_EQ(m.counters().manifests, 1u);
+    // Accepted on the next apply: neither the endpoint nor Enabled moved,
+    // yet the manifest goes out, and with it the periodic round is armed.
+    fake.setConfigThrowsOnKey = -1;
+    m.applyConfig(true, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 2; }));
+    EXPECT_TRUE(m.streaming());
+    m.runManifestRoundTimerNowForTest();
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 3; }));
 }

@@ -38,7 +38,7 @@ any thread. Three sources, three prefixes:
 | `nst.values_dropped` | values added, then discarded by a reset after a failed send | module `Counters::valuesDropped` |
 | `nst.dispatches` | `Nst::Dispatch` returned true | module `Counters::dispatches` |
 | `nst.recoveries` | re-armed by the recovery timer | module `Counters::recoveries` |
-| `nst.manifests` | `DispatchManifest` calls | module `Counters::manifests` |
+| `nst.manifests` | manifest rounds completed: every sensor of every device announced once, in parts (`Device::DispatchSensorManifest`), none refused by the library. One at switch-on or an endpoint change, one per settled change, one after a recovery and one every 5 min. A round stopped by a switch-off, replaced by a fresh one or with a refused part (counted in `nst.failures`) is not counted. Before the module sent the manifest in parts this counted `Nst::DispatchManifest` calls, which were one whole manifest each, so the meaning to a reader is unchanged; the library's own 5 min send was never counted, the module's periodic round is | module `Counters::manifests` |
 | `nst.unregistered` | registrations withdrawn | module `Counters::unregistered` |
 | `nst.devices` | devices created in the library | module `Counters::devices` |
 | `nst.library_registered` | sensors with a live library reading | module `Counters::libraryRegistered` |

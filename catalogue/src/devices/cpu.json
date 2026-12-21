@@ -2,7 +2,7 @@
  "name": "cpu",
  "class_id": 2,
  "type": "CPU",
- "description": "NVIDIA Arm CPU module (PLDM terminus): die temperature average and limit, module and rail power, energy, the enforced EDPc limit. The product (Grace, Vera) is in the device detail, never in the schema.",
+ "description": "NVIDIA Arm CPU module (PLDM terminus): die temperature average and limits, module and rail power, rail voltages, energy, the enforced EDPc and EDPp limits, the core clock frequency. The product (Grace, Vera) is in the device detail, never in the schema.",
  "sensors": [
   {
    "name": "die_temperature_avg",
@@ -45,6 +45,42 @@
    "type": "power_limit",
    "period": "250ms",
    "description": "EDPc power limit the CPU enforces now, watts"
+  },
+  {
+   "name": "frequency",
+   "type": "frequency",
+   "period": "31s",
+   "description": "CPU core clock frequency, hertz (PLDM sensor CpuFreq); read in the slow polling group of pldmd"
+  },
+  {
+   "name": "cpu_rail_voltage",
+   "type": "voltage",
+   "period": "31s",
+   "description": "CPU rail voltage at the voltage regulator, volts (PLDM sensor CpuVoltage); read in the slow polling group of pldmd"
+  },
+  {
+   "name": "soc_rail_voltage",
+   "type": "voltage",
+   "period": "31s",
+   "description": "SoC rail voltage at the voltage regulator, volts (PLDM sensor SocVoltage); read in the slow polling group of pldmd"
+  },
+  {
+   "name": "compute_overtemp",
+   "type": "temperature_limit",
+   "period": "1s",
+   "description": "Compute over-temperature threshold, degrees C (PLDM sensor ComputeOvertTemp)"
+  },
+  {
+   "name": "system_overtemp",
+   "type": "temperature_limit",
+   "period": "1s",
+   "description": "System over-temperature threshold, degrees C (PLDM sensor SystemOvertTemp)"
+  },
+  {
+   "name": "edpp_enforced",
+   "type": "power_limit",
+   "period": "1s",
+   "description": "EDPp power limit the CPU enforces now, watts (PLDM sensor EnforcedEDPp)"
   }
  ],
  "knobs": [

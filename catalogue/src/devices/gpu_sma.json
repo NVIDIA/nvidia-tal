@@ -2,13 +2,61 @@
  "name": "gpu_sma",
  "class_id": 4,
  "type": "SMA",
- "description": "GPU module system management agent (NSM): its own die temperature. Source: NSM numeric sensors per the VR-NVL GPU SMA configuration.",
+ "description": "GPU module system management agent (NSM): its own die temperature, and the temperature, power, input and output voltage of the module's hot-swap controller (HSC) and of its companion (HSCC). Source: NSM numeric sensors per the VR-NVL GPU SMA configuration.",
  "sensors": [
   {
    "name": "die_temperature",
    "type": "temperature",
    "period": "150ms",
    "description": "Temperature, degrees C"
+  },
+  {
+   "name": "hscc_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "HSCC temperature, degrees C (NSM_Temp sensor id 168)"
+  },
+  {
+   "name": "hsc_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "HSC temperature, degrees C (NSM_Temp sensor id 192)"
+  },
+  {
+   "name": "hsc_power",
+   "type": "power",
+   "period": "150ms",
+   "description": "HSC power, watts (NSM_Power sensor id 128)"
+  },
+  {
+   "name": "hscc_power",
+   "type": "power",
+   "period": "150ms",
+   "description": "HSCC power, watts (NSM_Power sensor id 192)"
+  },
+  {
+   "name": "hsc_output_voltage",
+   "type": "voltage",
+   "period": "30s",
+   "description": "HSC output voltage, volts (NSM_Voltage sensor id 128); read in the round-robin group of nsmd"
+  },
+  {
+   "name": "hsc_input_voltage",
+   "type": "voltage",
+   "period": "30s",
+   "description": "HSC input voltage, volts (NSM_Voltage sensor id 192); read in the round-robin group of nsmd"
+  },
+  {
+   "name": "hscc_output_voltage",
+   "type": "voltage",
+   "period": "30s",
+   "description": "HSCC output voltage, volts (NSM_Voltage sensor id 208); read in the round-robin group of nsmd"
+  },
+  {
+   "name": "hscc_input_voltage",
+   "type": "voltage",
+   "period": "30s",
+   "description": "HSCC input voltage, volts (NSM_Voltage sensor id 224); read in the round-robin group of nsmd"
   }
  ]
 }

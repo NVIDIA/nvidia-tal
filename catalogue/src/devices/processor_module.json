@@ -2,7 +2,7 @@
  "name": "processor_module",
  "class_id": 3,
  "type": "Board",
- "description": "Processor module board as reported by its SMA: the SMA die temperature and the board thermistors (external SMA, GPU VR). CPU quantities the SMA reads belong to the CPU schema.",
+ "description": "Processor module board as reported by its SMA: the SMA die temperature, the board thermistors (external SMA, GPU VR, bus bar), the CPU die and CPU SoC temperature as the SMA reads them, and the total GPU power nsmd derives. CPU quantities read by pldmd from the CPU belong to the CPU schema.",
  "sensors": [
   {
    "name": "sma_die_temperature",
@@ -21,6 +21,30 @@
    "type": "temperature",
    "period": "150ms",
    "description": "GPU voltage regulator board thermistor, degrees C"
+  },
+  {
+   "name": "busbar_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "Bus bar temperature, degrees C (NSM_Temp sensor id 19); the sensor exists on one processor module of a VR-NVL tray, the other module does not report the row"
+  },
+  {
+   "name": "cpu_die_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "CPU die temperature as read by the SMA, degrees C (NSM_Temp sensor id 216)"
+  },
+  {
+   "name": "cpu_soc_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "CPU SoC temperature as read by the SMA, degrees C (NSM_Temp sensor id 217)"
+  },
+  {
+   "name": "total_gpu_power",
+   "type": "power",
+   "period": "150ms",
+   "description": "Total GPU power, watts: the sum of the power readings of all GPUs nsmd manages (one value for the tray), derived in nsmd; nsmd recomputes and hands it over at each GPU power reading, so every 150 ms cycle carries as many values as there are GPUs (four on VR-NVL, about 26 values per second); reported only by the SMA that serves the zone chassis"
   }
  ]
 }

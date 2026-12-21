@@ -8,73 +8,85 @@
    "name": "tavg",
    "type": "temperature",
    "period": "150ms",
-   "description": "GPU average die temperature (TAVG), degrees C (Redfish HGX_GPU_N_TEMP_0)"
+   "description": "GPU average die temperature (TAVG), degrees C (Redfish HGX_GPU_N_TEMP_0)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_GPU_{n}/Sensors/HGX_GPU_{n}_TEMP_0#/Reading"
   },
   {
    "name": "tlimit",
    "type": "temperature_margin",
    "period": "150ms",
-   "description": "Margin to the GPU thermal limit (TLIMIT), degrees C; positive = headroom"
+   "description": "Margin to the GPU thermal limit (TLIMIT), degrees C; positive = headroom",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_GPU_{n}/Sensors/HGX_GPU_{n}_TEMP_1#/Reading"
   },
   {
    "name": "power",
    "type": "power",
    "period": "150ms",
-   "description": "Power, watts"
+   "description": "Power, watts",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_GPU_{n}/Sensors/HGX_GPU_{n}_Power_0#/Reading"
   },
   {
    "name": "dram_power",
    "type": "power",
    "period": "150ms",
-   "description": "DRAM (HBM) power, watts"
+   "description": "DRAM (HBM) power, watts",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_GPU_{n}/Sensors/HGX_GPU_{n}_DRAM_0_Power_0#/Reading"
   },
   {
    "name": "energy",
    "type": "energy",
    "period": "150ms",
-   "description": "Cumulative energy, joules (64-bit on the device)"
+   "description": "Cumulative energy, joules (64-bit on the device)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_GPU_{n}/Sensors/HGX_GPU_{n}_Energy_0#/Reading"
   },
   {
    "name": "base_power_limit_enforced",
    "type": "power_limit",
    "period": "30s",
-   "description": "GPU base power limit the GPU enforces now, watts (Redfish Oem.Nvidia.GPUBasePowerWatts.SetPoint; the applied value of the announced knob)"
+   "description": "GPU base power limit the GPU enforces now, watts (Redfish Oem.Nvidia.GPUBasePowerWatts.SetPoint; the applied value of the announced knob)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/EnvironmentMetrics#/Oem/Nvidia/GPUBasePowerWatts/SetPoint"
   },
   {
    "name": "base_power_limit_requested_oneshot",
    "type": "power_limit",
    "period": "30s",
-   "description": "Last one-shot GPU base power limit requested, watts (GPUBasePowerWatts.RequestedOneshotSetPointWatts, the announced knob); NaN when none"
+   "description": "Last one-shot GPU base power limit requested, watts (GPUBasePowerWatts.RequestedOneshotSetPointWatts, the announced knob); NaN when none",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/EnvironmentMetrics#/Oem/Nvidia/GPUBasePowerWatts/RequestedOneshotSetPointWatts"
   },
   {
    "name": "recommended_power_limit",
    "type": "power_limit",
    "period": "150ms",
-   "description": "GPU recommended power limit, watts (NSM_Power sensor id 5; Redfish Oem.Nvidia.GPURecommendedPowerLimitWatts)"
+   "description": "GPU recommended power limit, watts (NSM_Power sensor id 5; Redfish Oem.Nvidia.GPURecommendedPowerLimitWatts)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/EnvironmentMetrics#/Oem/Nvidia/GPURecommendedPowerLimitWatts"
   },
   {
    "name": "recommended_base_power",
    "type": "power_limit",
    "period": "150ms",
-   "description": "GPU recommended base power, watts (NSM_Power sensor id 6; Redfish Oem.Nvidia.GPURecommendedBasePowerWatts)"
+   "description": "GPU recommended base power, watts (NSM_Power sensor id 6; Redfish Oem.Nvidia.GPURecommendedBasePowerWatts)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/EnvironmentMetrics#/Oem/Nvidia/GPURecommendedBasePowerWatts"
   },
   {
    "name": "voltage",
    "type": "voltage",
    "period": "30s",
-   "description": "GPU voltage, volts (NSM_Voltage sensor id 0; Redfish HGX_GPU_N_Voltage_0); read in the round-robin group of nsmd"
+   "description": "GPU voltage, volts (NSM_Voltage sensor id 0; Redfish HGX_GPU_N_Voltage_0); read in the round-robin group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_GPU_{n}/Sensors/HGX_GPU_{n}_Voltage_0#/Reading"
   },
   {
    "name": "operating_speed",
    "type": "frequency",
    "period": "30s",
-   "description": "GPU graphics clock frequency, hertz (NSM Get Current Clock Frequency, graphics clock; megahertz on the device, on D-Bus and on Redfish OperatingSpeedMHz, converted for the stream)"
+   "description": "GPU graphics clock frequency, hertz (NSM Get Current Clock Frequency, graphics clock; megahertz on the device, on D-Bus and on Redfish OperatingSpeedMHz, converted for the stream)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}#/OperatingSpeedMHz"
   },
   {
    "name": "dram_operating_speed",
    "type": "frequency",
    "period": "30s",
-   "description": "GPU memory (DRAM) clock frequency, hertz (NSM Get Current Clock Frequency, memory clock; megahertz on the device, on D-Bus and on Redfish, converted for the stream)"
+   "description": "GPU memory (DRAM) clock frequency, hertz (NSM Get Current Clock Frequency, memory clock; megahertz on the device, on D-Bus and on Redfish, converted for the stream)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Memory/GPU_{n}_DRAM_0#/OperatingSpeedMhz"
   }
  ],
  "knobs": [
@@ -82,7 +94,8 @@
    "name": "base_power_limit_oneshot",
    "type": "GPUPower",
    "announce": true,
-   "description": "GPU module base power limit, one-shot (Redfish Oem.Nvidia.GPUBasePowerWatts.SetPoint with Persistency=false); the Max LPS control"
+   "description": "GPU module base power limit, one-shot (Redfish Oem.Nvidia.GPUBasePowerWatts.SetPoint with Persistency=false); the Max LPS control",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/EnvironmentMetrics#/Oem/Nvidia/GPUBasePowerWatts/SetPoint"
   }
  ]
 }

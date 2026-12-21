@@ -8,43 +8,50 @@
    "name": "sma_die_temperature",
    "type": "temperature",
    "period": "150ms",
-   "description": "Temperature, degrees C"
+   "description": "Temperature, degrees C",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_SMA_{n}/Sensors/HGX_ProcessorModule_SMA_{n}_Temp_0#/Reading"
   },
   {
    "name": "external_sma_temperature",
    "type": "temperature",
    "period": "150ms",
-   "description": "External SMA board thermistor, degrees C"
+   "description": "External SMA board thermistor, degrees C",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_External_SMA_0_Temp_0#/Reading"
   },
   {
    "name": "gpu_vr_temperature",
    "type": "temperature",
    "period": "150ms",
-   "description": "GPU voltage regulator board thermistor, degrees C"
+   "description": "GPU voltage regulator board thermistor, degrees C",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_GPU_VR_Temp_0#/Reading"
   },
   {
    "name": "busbar_temperature",
    "type": "temperature",
    "period": "150ms",
-   "description": "Bus bar temperature, degrees C (NSM_Temp sensor id 19); the sensor exists on one processor module of a VR-NVL tray, the other module does not report the row"
+   "description": "Bus bar temperature, degrees C (NSM_Temp sensor id 19); the sensor exists on one processor module of a VR-NVL tray, the other module does not report the row",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_BusBar_Temp_0#/Reading"
   },
   {
    "name": "cpu_die_temperature",
    "type": "temperature",
    "period": "150ms",
-   "description": "CPU die temperature as read by the SMA, degrees C (NSM_Temp sensor id 216)"
+   "description": "CPU die temperature as read by the SMA, degrees C (NSM_Temp sensor id 216)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_CPU_0_Die_0_Temp_0#/Reading"
   },
   {
    "name": "cpu_soc_temperature",
    "type": "temperature",
    "period": "150ms",
-   "description": "CPU SoC temperature as read by the SMA, degrees C (NSM_Temp sensor id 217)"
+   "description": "CPU SoC temperature as read by the SMA, degrees C (NSM_Temp sensor id 217)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_CPU_0_SocTemp_0#/Reading"
   },
   {
    "name": "total_gpu_power",
    "type": "power",
    "period": "150ms",
-   "description": "Total GPU power, watts: the sum of the power readings of all GPUs nsmd manages (one value for the tray), derived in nsmd; nsmd recomputes and hands it over at each GPU power reading, so every 150 ms cycle carries as many values as there are GPUs (four on VR-NVL, about 26 values per second); reported only by the SMA that serves the zone chassis"
+   "description": "Total GPU power, watts: the sum of the power readings of all GPUs nsmd manages (one value for the tray), derived in nsmd; nsmd recomputes and hands it over at each GPU power reading, so every 150 ms cycle carries as many values as there are GPUs (four on VR-NVL, about 26 values per second); reported only by the SMA that serves the zone chassis",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_Chassis_0/Sensors/HGX_Chassis_0_TotalGPU_Power_0#/Reading"
   }
  ]
 }

@@ -36,6 +36,14 @@ def main() -> int:
     import json
     pathlib.Path(out_rev).write_text(json.load(open(out_lz))["Revision"] + "\n")
     run(str(HERE / "emit_static_manifest.py"), out_lz, out_static)
+    # The long description of the catalog rows (non_spec_long_description, where Redfish publishes the value) is
+    # documentation for people and not part of the NST specification. It must not reach anything the build installs
+    # or compiles in: fail when a generated file carries the field or names a Redfish path.
+    leaked = [f for f in (out_lz, out_nv, out_hpp, out_rev, out_static)
+              if any(t in pathlib.Path(f).read_text() for t in ("/redfish/", "non_spec_long_description"))]
+    if leaked:
+        sys.exit("build_catalogue.py: a long description reached a generated file: " + ", ".join(leaked))
+    run(str(HERE / "redfish_map.py"), src, "--check", str(HERE.parent / "REDFISH.md"))
     return 0
 
 

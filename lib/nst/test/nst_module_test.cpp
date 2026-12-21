@@ -3993,6 +3993,10 @@ TEST(ProducerCost, BatchTimesAreCountedPerCall) // not Feed: TEST_F suite
     NstModule m(kCatalogue);
     m.setLibraryFactoryForTest(fake.factory());
     ASSERT_TRUE(initLoaded(m, "batches"));
+    // Batches are timed while streaming only (see the next test).
+    m.applyConfig(true, "udp://127.0.0.1:5000");
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 1; }));
+    ASSERT_TRUE(m.streaming());
     std::vector<tal::TelemetryData> batch;
     for (int i = 0; i < 20; ++i)
     {
@@ -5240,4 +5244,101 @@ TEST_F(Knobs, RefusalInvalidIdentityIsCountedAndLoggedByReason)
     EXPECT_EQ(fake.announceCount(), 0u);
     m.unregisterKnob("/gpu0", "i", "Cap"); // the key was left unregistered
     EXPECT_EQ(m.counters().knobsRegistered, 1u);
+}
+
+// ------------------------------------------------------- while not streaming
+
+TEST(NotStreaming, RecordsRegisterAndAreCountedButNothingIsQueuedOrTimed)
+{
+    FakeNst fake;
+    NstModule m(kCatalogue);
+    m.setLibraryFactoryForTest(fake.factory());
+    ASSERT_TRUE(initLoaded(m, "idle"));
+    ASSERT_FALSE(m.streaming());
+    std::vector<tal::TelemetryData> batch;
+    for (int i = 0; i < 20; ++i)
+    {
+        batch.push_back(record("/xyz/n" + std::to_string(i),
+                               &tal::nst::gpu::tavg,
+                               "c6064bff-8abc-438e-9652-08b2d5e993c9", 1.0));
+    }
+    for (int i = 0; i < 7; ++i)
+    {
+        m.updateAggregateTelemetry(batch);
+    }
+    // The first sight of a record still registers its sensor, and the
+    // worker still takes it to the library.
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered >= 1; }));
+    EXPECT_GE(m.counters().registered, 1u);
+    // Every record ended in a counter, as it does while streaming.
+    EXPECT_EQ(recordOutcomes(m.counters()), 140u);
+    // No batch was timed, no value reached the library, nothing was sent.
+    const auto s = m.statistics();
+    EXPECT_EQ(s.at("nst.batches"), 0u);
+    EXPECT_EQ(s.at("nst.batch_time.max_us"), 0u);
+    EXPECT_EQ(m.counters().valuesAdded, 0u);
+    EXPECT_EQ(m.counters().dispatches, 0u);
+    EXPECT_EQ(m.counters().updatesDropped, 0u);
+
+    // Switched on, the next batch streams.
+    m.applyConfig(true, "udp://127.0.0.1:5000");
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 1; }));
+    ASSERT_TRUE(m.streaming());
+    m.updateAggregateTelemetry(batch);
+    ASSERT_TRUE(waitFor([&] { return m.counters().dispatches >= 1; }));
+    ASSERT_TRUE(drained(m));
+    const auto added = m.counters().valuesAdded;
+    EXPECT_GE(added, 1u);
+    EXPECT_EQ(m.statistics().at("nst.batches"), 1u);
+
+    // Switched off again, values stop at the counters.
+    m.applyConfig(false, "udp://127.0.0.1:5000");
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 2; }));
+    ASSERT_FALSE(m.streaming());
+    const auto dispatched = m.counters().dispatches;
+    m.updateAggregateTelemetry(batch);
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(m.counters().valuesAdded, added);
+    EXPECT_EQ(m.counters().dispatches, dispatched);
+    EXPECT_EQ(m.statistics().at("nst.batches"), 1u);
+}
+
+TEST(NotStreaming, ABatchWithNothingToStreamEndsOnTheProducerThread)
+{
+    FakeNst fake;
+    NstModule m(kCatalogue);
+    m.setLibraryFactoryForTest(fake.factory());
+    ASSERT_TRUE(initLoaded(m, "others"));
+    m.applyConfig(true, "udp://127.0.0.1:5000");
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 1; }));
+    ASSERT_TRUE(m.streaming());
+    // Records of a device the daemon polls but does not stream: no
+    // definition, never registered by hand.
+    std::vector<tal::TelemetryData> others;
+    for (int i = 0; i < 5; ++i)
+    {
+        others.push_back(record("/xyz/o" + std::to_string(i), nullptr,
+                                "c6064bff-8abc-438e-9652-08b2d5e993c9", 1.0));
+    }
+    for (int i = 0; i < 9; ++i)
+    {
+        m.updateAggregateTelemetry(others);
+    }
+    ASSERT_TRUE(drained(m));
+    // The batches were counted and timed on the producer thread; nothing
+    // was added or sent for them.
+    EXPECT_EQ(m.statistics().at("nst.batches"), 9u);
+    EXPECT_EQ(m.counters().updatesUnregistered, 45u);
+    EXPECT_EQ(m.counters().valuesAdded, 0u);
+    EXPECT_EQ(m.counters().dispatches, 0u);
+
+    // A batch that does carry a streamed value still reaches the worker.
+    std::vector<tal::TelemetryData> streamed{
+        record("/xyz/s0", &tal::nst::gpu::tavg,
+               "c6064bff-8abc-438e-9652-08b2d5e993c9", 1.0)};
+    m.updateAggregateTelemetry(streamed);
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 1; }));
+    m.updateAggregateTelemetry(streamed);
+    ASSERT_TRUE(waitFor([&] { return m.counters().dispatches >= 1; }));
+    EXPECT_GE(m.counters().valuesAdded, 1u);
 }

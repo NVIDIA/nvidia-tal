@@ -1,0 +1,15 @@
+{
+ "name": "bay_c_sma",
+ "class_id": 6,
+ "type": "SMA",
+ "description": "System management agent of bay C (NSM): its own die temperature. Source: NSM numeric sensors per the VR-NVL bay C SMA configuration.",
+ "sensors": [
+  {
+   "name": "die_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "Temperature, degrees C",
+   "non_spec_long_description": "/redfish/v1/Chassis/Bay_C_SMA_0/Sensors/Bay_C_SMA_0_Temp_0#/Reading"
+  }
+ ]
+}

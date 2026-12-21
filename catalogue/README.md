@@ -58,5 +58,6 @@ an existing name). The build runs the merge with the ledger frozen; a name witho
 ids on the wire are the offsets (schema roots at base 0; repeated child parts, if a schema ever gains them, get 256-id
 blocks through libnst Instances).
 
-**Schema ids.** `class_id` as is (decision 2026-11-02): gpu 1, cpu 2, processor_module 3, gpu_sma 4; a new kind of
+**Schema ids.** `class_id` as is (decision 2026-11-02): gpu 1, cpu 2, processor_module 3, gpu_sma 4, io_board_sma 5, bay_c_sma 6,
+network_adapter 7; a new kind of
 hardware with its own identity takes the next free number; a shipped id is never reused.

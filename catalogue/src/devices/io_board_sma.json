@@ -1,0 +1,15 @@
+{
+ "name": "io_board_sma",
+ "class_id": 5,
+ "type": "SMA",
+ "description": "System management agent of an IO board (NSM): its own die temperature. Source: NSM numeric sensors per the VR-NVL IO board SMA configuration.",
+ "sensors": [
+  {
+   "name": "die_temperature",
+   "type": "temperature",
+   "period": "150ms",
+   "description": "Temperature, degrees C",
+   "non_spec_long_description": "/redfish/v1/Chassis/IO_Board_SMA_{n}/Sensors/IO_Board_SMA_{n}_Temp_0#/Reading"
+  }
+ ]
+}

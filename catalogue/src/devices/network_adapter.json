@@ -1,0 +1,15 @@
+{
+ "name": "network_adapter",
+ "class_id": 7,
+ "type": "NetworkAdapter",
+ "description": "Network adapter on the BMC side of the tray (PLDM terminus; the same device answers NSM): its temperature. Source: PLDM numeric sensors of the adapter.",
+ "sensors": [
+  {
+   "name": "temperature",
+   "type": "temperature",
+   "period": "1s",
+   "description": "Temperature, degrees C",
+   "non_spec_long_description": "/redfish/v1/Chassis/CX_{n}/Sensors/CX_{n}_Temp_0#/Reading"
+  }
+ ]
+}

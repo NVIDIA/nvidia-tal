@@ -1,10 +1,18 @@
 {
  "cpu": {
-  "_next": 11,
+  "_next": 17,
   "sensors": {
+   "compute_overtemp": {
+    "offset": 14,
+    "type": "temperature_limit"
+   },
    "cpu_rail_power": {
     "offset": 7,
     "type": "power"
+   },
+   "cpu_rail_voltage": {
+    "offset": 12,
+    "type": "voltage"
    },
    "die_temperature_avg": {
     "offset": 1,
@@ -14,9 +22,17 @@
     "offset": 10,
     "type": "power_limit"
    },
+   "edpp_enforced": {
+    "offset": 16,
+    "type": "power_limit"
+   },
    "energy": {
     "offset": 9,
     "type": "energy"
+   },
+   "frequency": {
+    "offset": 11,
+    "type": "frequency"
    },
    "power": {
     "offset": 6,
@@ -26,6 +42,14 @@
     "offset": 8,
     "type": "power"
    },
+   "soc_rail_voltage": {
+    "offset": 13,
+    "type": "voltage"
+   },
+   "system_overtemp": {
+    "offset": 15,
+    "type": "temperature_limit"
+   },
    "thermal_limit": {
     "offset": 3,
     "type": "temperature_limit"
@@ -33,7 +57,7 @@
   }
  },
  "gpu": {
-  "_next": 13,
+  "_next": 16,
   "sensors": {
    "base_power_limit_enforced": {
     "offset": 8,
@@ -43,6 +67,10 @@
     "offset": 10,
     "type": "power_limit"
    },
+   "dram_operating_speed": {
+    "offset": 15,
+    "type": "frequency"
+   },
    "dram_power": {
     "offset": 5,
     "type": "power"
@@ -50,6 +78,10 @@
    "energy": {
     "offset": 7,
     "type": "energy"
+   },
+   "operating_speed": {
+    "offset": 14,
+    "type": "frequency"
    },
    "power": {
     "offset": 4,
@@ -70,21 +102,69 @@
    "tlimit": {
     "offset": 2,
     "type": "temperature_margin"
+   },
+   "voltage": {
+    "offset": 13,
+    "type": "voltage"
    }
   }
  },
  "gpu_sma": {
-  "_next": 2,
+  "_next": 10,
   "sensors": {
    "die_temperature": {
     "offset": 1,
+    "type": "temperature"
+   },
+   "hsc_input_voltage": {
+    "offset": 7,
+    "type": "voltage"
+   },
+   "hsc_output_voltage": {
+    "offset": 6,
+    "type": "voltage"
+   },
+   "hsc_power": {
+    "offset": 4,
+    "type": "power"
+   },
+   "hsc_temperature": {
+    "offset": 3,
+    "type": "temperature"
+   },
+   "hscc_input_voltage": {
+    "offset": 9,
+    "type": "voltage"
+   },
+   "hscc_output_voltage": {
+    "offset": 8,
+    "type": "voltage"
+   },
+   "hscc_power": {
+    "offset": 5,
+    "type": "power"
+   },
+   "hscc_temperature": {
+    "offset": 2,
     "type": "temperature"
    }
   }
  },
  "processor_module": {
-  "_next": 4,
+  "_next": 8,
   "sensors": {
+   "busbar_temperature": {
+    "offset": 4,
+    "type": "temperature"
+   },
+   "cpu_die_temperature": {
+    "offset": 5,
+    "type": "temperature"
+   },
+   "cpu_soc_temperature": {
+    "offset": 6,
+    "type": "temperature"
+   },
    "external_sma_temperature": {
     "offset": 2,
     "type": "temperature"
@@ -96,6 +176,10 @@
    "sma_die_temperature": {
     "offset": 1,
     "type": "temperature"
+   },
+   "total_gpu_power": {
+    "offset": 7,
+    "type": "power"
    }
   }
  }

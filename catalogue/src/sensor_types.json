@@ -54,6 +54,24 @@
    "type": "float64",
    "kind": "counter",
    "description": "Cumulative energy, joules (64-bit on the device)"
+  },
+  {
+   "name": "voltage",
+   "unit": {
+    "pldm": 5
+   },
+   "type": "float32",
+   "kind": "reading",
+   "description": "Voltage, volts"
+  },
+  {
+   "name": "frequency",
+   "unit": {
+    "pldm": 20
+   },
+   "type": "float32",
+   "kind": "reading",
+   "description": "Clock frequency, hertz"
   }
  ]
 }

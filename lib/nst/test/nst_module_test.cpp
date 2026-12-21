@@ -14,9 +14,11 @@
 #include <sdeventplus/event.hpp>
 #include <sdeventplus/source/io.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <deque>
 #include <fstream>
@@ -3231,6 +3233,69 @@ TEST(NstModuleRegistration, GeneratedRowUnitsMatchTheLoadedDatabase)
         ++checked;
     }
     EXPECT_GT(checked, 0u);
+}
+
+TEST(NstModuleRegistration, AddedRowsKeepTheirOffsetUnitAndValueType)
+{
+    // The rows of catalog revision 2026.12.21a: a receiver decodes a value
+    // by (schema id, offset), so the offset, the PLDM unit (DSP0251: 2
+    // degrees C, 5 volts, 7 watts, 20 hertz) and the value type of each are
+    // pinned here against the generated constants and the loaded database.
+    struct Expected
+    {
+        const tal::nst::Definition* definition;
+        uint32_t schemaId; // tal::nst::Definition::schemaId (wire type)
+        size_t idOffset;
+        uint16_t pldmUnit; // tal::nst::DefinitionRow::pldmUnit
+    };
+    namespace row = tal::nst;
+    const Expected expected[] = {
+        {&row::cpu::frequency, 2, 11, 20},
+        {&row::cpu::cpu_rail_voltage, 2, 12, 5},
+        {&row::cpu::soc_rail_voltage, 2, 13, 5},
+        {&row::cpu::compute_overtemp, 2, 14, 2},
+        {&row::cpu::system_overtemp, 2, 15, 2},
+        {&row::cpu::edpp_enforced, 2, 16, 7},
+        {&row::gpu::voltage, 1, 13, 5},
+        {&row::gpu::operating_speed, 1, 14, 20},
+        {&row::gpu::dram_operating_speed, 1, 15, 20},
+        {&row::gpu_sma::hscc_temperature, 4, 2, 2},
+        {&row::gpu_sma::hsc_temperature, 4, 3, 2},
+        {&row::gpu_sma::hsc_power, 4, 4, 7},
+        {&row::gpu_sma::hscc_power, 4, 5, 7},
+        {&row::gpu_sma::hsc_output_voltage, 4, 6, 5},
+        {&row::gpu_sma::hsc_input_voltage, 4, 7, 5},
+        {&row::gpu_sma::hscc_output_voltage, 4, 8, 5},
+        {&row::gpu_sma::hscc_input_voltage, 4, 9, 5},
+        {&row::processor_module::busbar_temperature, 3, 4, 2},
+        {&row::processor_module::cpu_die_temperature, 3, 5, 2},
+        {&row::processor_module::cpu_soc_temperature, 3, 6, 2},
+        {&row::processor_module::total_gpu_power, 3, 7, 7},
+    };
+    NstModule m(kCatalogue);
+    ASSERT_TRUE(initLoaded(m, "nsmd"));
+    const auto db = m.catalogue();
+    ASSERT_TRUE(db);
+    for (const auto& e : expected)
+    {
+        const std::string name = e.definition->name;
+        EXPECT_EQ(e.definition->schemaId, e.schemaId) << name;
+        EXPECT_EQ(e.definition->idOffset, e.idOffset) << name;
+        const auto found = std::ranges::find_if(tal::nst::rows,
+                                                [&e](const auto& r) {
+            return r.definition.schemaId == e.schemaId &&
+                   r.definition.idOffset == e.idOffset;
+        });
+        ASSERT_NE(found, std::ranges::end(tal::nst::rows)) << name;
+        EXPECT_EQ(name, found->definition.name);
+        EXPECT_TRUE(found->active) << name;
+        EXPECT_EQ(found->pldmUnit, e.pldmUnit) << name;
+        EXPECT_STREQ(found->valueType, "float32") << name;
+        const auto sensor = db->FindSensor(nst_identity::ianaNvidia, e.schemaId,
+                                           "", name);
+        ASSERT_TRUE(sensor) << name;
+        EXPECT_EQ(static_cast<size_t>(sensor->sensor_id), e.idOffset) << name;
+    }
 }
 
 // ------------------------------------- contract v3: facts on the record

@@ -1,0 +1,72 @@
+{
+ "name": "pcie_port",
+ "class_id": 9,
+ "type": "PCIePort",
+ "description": "PCIe port of a device that has PCIe ports, one stream device per port: the error, unsupported request, recovery, replay and NAK counts of the link. The identity of a port is the identity of the device it belongs to, an underscore and the port name (GPU_0_PCIe_0). The schema is not tied to one kind of owner: today the GPU (NSM device) feeds it; another owner feeds the same sensors under its own identity. Source: libnsm/NSM Query Scalar Group Telemetry, groups 2, 3 and 4.",
+ "sensors": [
+  {
+   "name": "correctable_error_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of correctable errors (NSM Query Scalar Group Telemetry, group 2; Redfish Port Metrics PCIeErrors.CorrectableErrorCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/PCIe_0/Metrics#/PCIeErrors/CorrectableErrorCount"
+  },
+  {
+   "name": "nonfatal_error_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of non-fatal errors (NSM Query Scalar Group Telemetry, group 2; Redfish Port Metrics PCIeErrors.NonFatalErrorCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/PCIe_0/Metrics#/PCIeErrors/NonFatalErrorCount"
+  },
+  {
+   "name": "fatal_error_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of fatal errors (NSM Query Scalar Group Telemetry, group 2; Redfish Port Metrics PCIeErrors.FatalErrorCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/PCIe_0/Metrics#/PCIeErrors/FatalErrorCount"
+  },
+  {
+   "name": "l0_to_recovery_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of L0 to recovery transitions (NSM Query Scalar Group Telemetry, group 3; Redfish Port Metrics PCIeErrors.L0ToRecoveryCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/PCIe_0/Metrics#/PCIeErrors/L0ToRecoveryCount"
+  },
+  {
+   "name": "replay_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of replays (NSM Query Scalar Group Telemetry, group 4; Redfish Port Metrics PCIeErrors.ReplayCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/PCIe_0/Metrics#/PCIeErrors/ReplayCount"
+  },
+  {
+   "name": "replay_rollover_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of replay rollovers (NSM Query Scalar Group Telemetry, group 4; Redfish Port Metrics PCIeErrors.ReplayRolloverCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/PCIe_0/Metrics#/PCIeErrors/ReplayRolloverCount"
+  },
+  {
+   "name": "nak_sent_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of NAKs sent (NSM Query Scalar Group Telemetry, group 4; Redfish Port Metrics PCIeErrors.NAKSentCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/PCIe_0/Metrics#/PCIeErrors/NAKSentCount"
+  },
+  {
+   "name": "nak_received_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of NAKs received (NSM Query Scalar Group Telemetry, group 4; Redfish Port Metrics PCIeErrors.NAKReceivedCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/PCIe_0/Metrics#/PCIeErrors/NAKReceivedCount"
+  },
+  {
+   "name": "unsupported_request_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of unsupported requests (NSM Query Scalar Group Telemetry, group 2; Redfish Port Metrics PCIeErrors.UnsupportedRequestCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/PCIe_0/Metrics#/PCIeErrors/UnsupportedRequestCount"
+  }
+ ],
+ "knobs": []
+}

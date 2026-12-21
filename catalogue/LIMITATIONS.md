@@ -26,3 +26,9 @@ A value is left out of the catalog while the producer does not publish what the 
 | gpu | the four throttle durations (power limit, thermal limit, hardware violation, global software violation; no offset allocated) | the producer ignores the supported mask of the response: nsmd publishes all four counters of NSM Get Violation Duration whatever the mask says, so a counter the GPU does not support would be streamed as zero |
 | cpu | the packet CRC error and replay counts of the 14 NVLinks and the CLink (no offset allocated) | the values pldmd reads for them are not plausible as counts: the same large number on every link, and not the number Redfish shows for two of them |
 | nvlink_port | the bytes received and transmitted without protocol overhead (RXNoProtocolBytes, TXNoProtocolBytes; no offset allocated) | the producer publishes another value under both properties: nsmd writes the data rate of the port, in kilobits per second, to both, so they are not byte counts and are equal to each other |
+
+A value that is in the catalog but that its producer does not hand over correctly yet:
+
+| schema | value | reason |
+|---|---|---|
+| pcie_port | l0_to_recovery_count (offset 4) | nsmd hands the correctable error count over under the property L0ToRecoveryCount today; a producer binds this row once it hands over the L0 to recovery count |

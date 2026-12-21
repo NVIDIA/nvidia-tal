@@ -189,6 +189,7 @@ The four test programs hold 200 tests (`nst_knobs_test` 29,
 | the manifest goes out in rounds of per-device parts, at most 128 entries a tick; the library's automatic send is off | `ARoundCoversEverySensorOfEveryDeviceOnceInChunks`, `TheLibrarysAutomaticManifestSendIsOff`, wire guard `ManifestPartEqualsTheWholeManifest` |
 | a change during a round is followed by one full round; a switch-off stops the round, a switch-on starts a fresh one | `AChangeDuringARoundIsFollowedByAFullRound`, `SwitchOffDuringARoundStopsItAndSwitchOnStartsAFreshOne`, `ActivationAfterARejectedApplyStartsARound` |
 | a removed device is never called again; a refused part is counted and skipped; the round repeats every 5 min without a read-out publish | `ARemovedDeviceIsNeverTouchedAfterRemoval`, `ARefusedPartIsCountedAndTheRoundGoesOn`, `ThePeriodicRoundRepeatsWithoutPublishingTheReadout` |
+| after an activation (switch-on, endpoint change, library active again, recovery) the round is repeated 1 s, 3 s and 10 s later, then every 5 min; a switch-off cancels, a new activation restarts; a change or a long round in the window adds no unbounded rounds; an empty repeat is skipped | `RepeatsFollowASwitchOnAtTheStatedTimesThenThePeriodicRound`, `RepeatsFollowAnEndpointChangeAndARejectedApplyToo`, `ASwitchOffCancelsTheRepeatsAndNothingIsArmedWhileInactive`, `ASecondActivationRestartsTheRepeats`, `AChangeInTheRepeatWindowDoesNotMultiplyTheRounds`, `ARoundLongerThanTheRepeatTimesNeitherOverlapsNorPilesUp`, `ARepeatWithNothingToAnnounceIsSkipped`, `RecoveryRestartsTheManifestRepeats`, `TheFirstManifestRepeatComesByItselfAfterASecond` |
 | a sensor new in the library's manifest is announced after the settle also when its reading is not handed back or the library throws; a retry that adds nothing new arms nothing | `ANewSensorIsAnnouncedAlsoWhenItsReadingIsNotAcquired` |
 | recovery without success doubles the backoff; disable cancels, enable re-arms | `RecoveryWithoutSuccessDoublesTheBackoff`, `RecoveryTimerDoesNothingOnceStreamingIsDisabled`, `RecoveryWhenNotSuspendedIsANoOp` |
 | a lost reading is retried without a suspension, at the doubling backoff | `LostReadingIsReacquiredWithoutASuspension`, `LostReadingRetryBacksOff`, `ReleaseFailureDuringResetLeavesTheReadingUntilRearm` |
@@ -558,8 +559,32 @@ A round starts:
   progress, that round is not restarted (a steady flow of changes would
   keep it from ever completing); it runs to its end and one full round
   follows it one tick later;
-- `kManifestInterval` (300 s) after the last round ended: the periodic
-  repeat. It publishes no read-out (nothing changed).
+- after each such activation, again 1 s, 3 s and 10 s after it
+  (`kManifestActivationRepeats`, `armNextManifestRound`). The manifest
+  travels over UDP, and a listener whose port is not open yet refuses the
+  datagram without the module noticing. The listener is switched on by the
+  same setting as the producers and opens its port a few hundred
+  milliseconds after them on its own controller, and within about a second
+  seen from another controller, so the manifest sent at the activation can
+  be lost; without the repeats nothing would send it again for 5 minutes.
+  The module does not look at the listener's state: the repeats are the
+  same on every controller. Rules:
+  - the times count from the activation, not from the end of the previous
+    round;
+  - a repeat never overlaps a round. One that falls due while a round is
+    running starts one tick after it, and a round that started at or after
+    a repeat's time (the round of a change, or a late repeat) stands in
+    for that repeat. One activation therefore gives at most four rounds of
+    its own, however long a round takes;
+  - a repeat with no sensor to announce is skipped (not counted), its time
+    is kept;
+  - a switch-off drops the pending repeats, a new activation starts the
+    three again;
+  - a listener that restarts while streaming stays on is NOT covered: it
+    gets the manifest at the next change or periodic round;
+- `kManifestInterval` (300 s) after the last round ended, once the repeats
+  of the last activation are done: the periodic repeat. Neither it nor the
+  repeats after an activation publish a read-out (nothing changed).
 
 A switch-off or an endpoint cleared stops the round and disarms its timer;
 nothing is armed while the library is inactive. A part the library refuses
@@ -874,6 +899,7 @@ All in `lib/include/tal_nst.hpp`; none is configurable at run time.
 |---|---|---|
 | `kPacketSize` | 1180 bytes (`:278`) | libnst `TRANSPORT_PACKET_SIZE`, set at each endpoint change (`:2461-2462`); the manifest must fit in it (`:266-277`, a known gap) |
 | `kManifestInterval` | 300 000 ms | the module's periodic manifest round, counted from the end of the last round (`workerManifestStep`); libnst `MANIFEST_AUTO_SEND` is false and `MANIFEST_INTERVAL_MS` is not set |
+| `kManifestActivationRepeats` | 1000, 3000, 10 000 ms | the manifest round again, this long after an activation (`armNextManifestRound`) |
 | `kManifestDebounce` | 1000 ms | the settle before the manifest round of a change (`armManifest`) |
 | `kManifestChunkSensors` | 128 entries | the most one manifest part names and the most one timer tick sends (`workerManifestStep`) |
 | `kManifestGap` | 20 ms | between two ticks of a manifest round (`workerManifestStep`) |

@@ -1890,12 +1890,30 @@ void NstModule::runManifestRoundTimerNowForTest()
     if (worker_)
     {
         worker_->post([this] {
-            if (worker_->cancelManifestRound())
+            // Armed on the loop, or recorded only (test clock).
+            const bool armed = worker_->cancelManifestRound();
+            const bool recorded = manifestWaitMs_.exchange(-1) >= 0;
+            if (armed || recorded)
             {
                 workerManifestRoundTimer();
             }
         });
     }
+}
+
+void NstModule::setManifestClockForTest(ManifestClock clock)
+{
+    manifestClock_ = std::move(clock);
+}
+
+std::optional<std::chrono::milliseconds> NstModule::manifestWaitForTest() const
+{
+    const auto ms = manifestWaitMs_.load();
+    if (ms < 0)
+    {
+        return std::nullopt;
+    }
+    return std::chrono::milliseconds{ms};
 }
 
 void NstModule::runManifestDebounceNowForTest()
@@ -2728,6 +2746,7 @@ void NstModule::workerApplyConfig(bool enabled, std::string endpoint,
         active_ = false;
         applyRejected_ = true; // the read-out says InvalidConfiguration
         stopManifestRound();   // inactive: nothing to announce to
+        manifestRepeatNext_ = kManifestActivationRepeats.size();
         failure(Fail::Config, e.what());
         publishState();
         return;
@@ -2752,9 +2771,11 @@ void NstModule::workerApplyConfig(bool enabled, std::string endpoint,
     }
     if (!active_)
     {
-        // Switched off or no endpoint: the round in progress ends here and
-        // its timer is disarmed; the next activation starts a fresh one.
+        // Switched off or no endpoint: the round in progress ends here,
+        // its timer is disarmed and the repeats still pending after the
+        // last activation are dropped; the next activation starts afresh.
         stopManifestRound();
+        manifestRepeatNext_ = kManifestActivationRepeats.size();
     }
     else if (endpointChanged || (enabled_ && !wasEnabled) || !wasActive)
     {
@@ -2787,10 +2808,61 @@ void NstModule::rearm() noexcept
     registerLost(); // a reading still lost re-arms the timer (armLostRetry)
 }
 
+std::chrono::steady_clock::time_point NstModule::manifestNow() const
+{
+    return manifestClock_ ? manifestClock_() : std::chrono::steady_clock::now();
+}
+
+bool NstModule::manifestEmpty() const noexcept
+{
+    return std::ranges::all_of(devices_, [](const auto& device) {
+        return device.second.manifestSensors.empty();
+    });
+}
+
 void NstModule::workerManifestNow() noexcept
 {
     publishReadouts();
+    // The listener may not be up yet and a refused datagram goes
+    // unnoticed: the round is repeated at kManifestActivationRepeats from
+    // now (armNextManifestRound, at the end of each round).
+    manifestActivatedAt_ = manifestNow();
+    manifestRepeatNext_ = 0;
     startManifestRound();
+}
+
+void NstModule::armManifestWait(std::chrono::milliseconds delay,
+                                bool repeat) noexcept
+{
+    manifestRepeatArmed_ = repeat;
+    manifestWaitMs_.store(delay.count());
+    if (!manifestClock_)
+    {
+        worker_->armManifestRound(delay);
+    }
+}
+
+void NstModule::armNextManifestRound(bool again) noexcept
+{
+    if (again)
+    {
+        worker_->armManifestRound(kManifestGap);
+        return;
+    }
+    if (manifestRepeatNext_ < kManifestActivationRepeats.size())
+    {
+        // Counted from the activation; a repeat whose time has passed
+        // (the round took longer) goes one tick from now, never at once
+        // and never over a running round.
+        const auto due = manifestActivatedAt_ +
+                         kManifestActivationRepeats[manifestRepeatNext_];
+        armManifestWait(
+            std::max(kManifestGap, std::chrono::ceil<std::chrono::milliseconds>(
+                                       due - manifestNow())),
+            true);
+        return;
+    }
+    armManifestWait(kManifestInterval, false);
 }
 
 void NstModule::workerManifestChanged() noexcept
@@ -2816,6 +2888,19 @@ void NstModule::workerManifestRoundTimer() noexcept
         workerManifestStep();
         return;
     }
+    if (manifestRepeatArmed_)
+    {
+        // The repeat this timer waited for is taken by this round (the
+        // timer may run a moment ahead of the clock, so by its turn, not
+        // by comparing times).
+        ++manifestRepeatNext_;
+        if (manifestEmpty())
+        {
+            // Nothing to announce again: no round, on to the next wait.
+            armNextManifestRound(false);
+            return;
+        }
+    }
     startManifestRound();
 }
 
@@ -2827,6 +2912,8 @@ void NstModule::stopManifestRound() noexcept
     manifestRoundRunning_ = false;
     manifestRoundFailed_ = false;
     manifestRoundAgain_ = false;
+    manifestRepeatArmed_ = false;
+    manifestWaitMs_.store(-1);
     worker_->cancelManifestRound();
 }
 
@@ -2843,6 +2930,7 @@ void NstModule::startManifestRound() noexcept
         manifestRound_.push_back(identity);
     }
     manifestRoundRunning_ = true;
+    manifestRoundStartedAt_ = manifestNow();
     workerManifestStep(); // the first part goes out now
 }
 
@@ -2913,9 +3001,19 @@ void NstModule::workerManifestStep() noexcept
         std::lock_guard<std::mutex> lock(mutex_);
         ++counters_.manifests;
     }
-    // The next round: at once (one tick) when a change came during this
-    // one, otherwise the periodic repeat, also after a refused part.
-    worker_->armManifestRound(again ? kManifestGap : kManifestInterval);
+    // A round that started at or after a pending repeat's time (the round
+    // of a change, or one that began late) stands in for that repeat.
+    while (manifestRepeatNext_ < kManifestActivationRepeats.size() &&
+           manifestActivatedAt_ +
+                   kManifestActivationRepeats[manifestRepeatNext_] <=
+               manifestRoundStartedAt_)
+    {
+        ++manifestRepeatNext_;
+    }
+    // The next round: one tick from now when a change came during this
+    // one, otherwise the next repeat after the activation or the periodic
+    // round, also after a refused part.
+    armNextManifestRound(again);
 }
 
 /** Worker thread: read the settings object. The read is asynchronous: this

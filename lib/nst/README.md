@@ -607,6 +607,13 @@ const tal::nst::Definition* definition = nullptr; // null: not a NST value
 std::string_view identity = {};              // device identity; empty: not discovered yet
 ```
 
+A producer hands a value over once, on the record every module gets, in
+the unit of its D-Bus property. Where that unit is not the unit of the
+catalog row (a GPU clock frequency is megahertz on D-Bus and hertz in the
+catalog), the property is listed in `common/dbus_units.json` and the
+module converts the value for the stream (below); the producer makes no
+second record and no conversion of its own.
+
 `identity` is the device identity text ("Device identity" above), as the
 producer stores it. A record with a definition but an empty identity is
 dropped (device not discovered yet) and counted `updates_no_identity`
@@ -836,6 +843,18 @@ a flatbuffer read, once per key, `:627`):
 | `rc != 0` or NaN | registered | registration kept, no value (`valueOf :1022`) | `nan_skipped` |
 | value, reading not yet acquired | registered | the latest value is kept per key and added once the reading exists (`:1265-1272`, `workerRegister :1895-1928`) | `updates_not_ready`, `pending_flushed` or `pending_dropped` |
 | value, queue full | registered | oldest item dropped (`:1275-1279`) | `updates_dropped` |
+
+**Unit of the D-Bus property.** `common/dbus_units.json` lists the D-Bus
+properties whose unit is not a unit of the wire, and the generated header
+tabulates them with the wire unit each converts to and the factor
+(`tal::nst::dbus_units`). At a key's first sight the module looks the
+record's own interface and property up in that table
+(`nst_catalogue::dbusUnit`): a listed property whose unit converts to the
+unit of the catalog row takes the factor (`Registration::scale`), and
+every value of that key is multiplied by it where it goes to the library.
+A listed property handed over with a row of another unit is streamed as
+it is and said once in the journal. A property that is not listed is in
+the unit of its row. Shared memory and SMBus see the record unchanged.
 
 A first sight the catalog refuses (unknown row, retired row, duplicate
 wire identity, cap violation, identity collision) is counted and logged

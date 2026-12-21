@@ -4,6 +4,8 @@ catalog JSON (knobs). One namespace per device schema (tal::nst::<schema name>),
 ACTIVE sensor, a `SchemaInfo` per schema, a `knobs` namespace with a `tal::KnobDefinition` constant per knob, plus
 `rows[]` / `knob_rows[]` tables for tests and tools. Every Definition carries the catalog revision as its fourth
 member (tal::Definition::revision), so the module can tell a producer built from another catalog at first sight.
+Also `dbus_units[]`: the D-Bus properties whose unit is not a wire unit (common/dbus_units.json of this repository,
+not a catalog source), each with the wire unit it converts to and the factor.
 
 usage: gen_definitions.py <libnst.json> <nvidia.json> <out definitions.hpp> [--baseline-ledger <allocations.json>]
        gen_definitions.py --check
@@ -13,6 +15,7 @@ not starting with a digit); the generator exits with an error naming both source
 C++ keyword, or it is one the generator emits itself (schema_id, info, knobs, catalogue_revision, iana_id).
 """
 import json
+import pathlib
 import re
 import sys
 
@@ -41,6 +44,9 @@ PLDM_NUMBER = {'None': 0, 'Unspecified': 1, 'DegreesC': 2, 'DegreesF': 3, 'Kelvi
                'SquareMils': 82, 'SquareInches': 83, 'SquareFeet': 84, 'SquareCentimeters': 85, 'SquareMeters': 86,
                'OEMUnit': 255}
 KNOB_ENUM = {'CPUPower': 'KnobType::CPUPower', 'GPUPower': 'KnobType::GPUPower'}  # library pin: types 1 and 2 only
+# A D-Bus property unit that is not a wire unit: the wire unit (PLDM name) it converts to, and the factor.
+CONVERSIONS = {'megahertz': ('Hertz', 1e6), 'kilohertz': ('Hertz', 1e3)}
+DBUS_UNITS = pathlib.Path(__file__).resolve().parents[2] / 'common' / 'dbus_units.json'
 
 
 def ident(name):
@@ -106,6 +112,40 @@ def comment(text):
     return ' '.join(str(text).replace('*/', '* /').split())
 
 
+def dbus_unit_rows(entries):
+    """The rows of the generated dbus_units table: (interface, property, unit, PLDM unit number, factor).
+
+    >>> dbus_unit_rows([{'interface': 'a.B', 'property': 'SpeedMhz', 'unit': 'megahertz', 'stated_in': 'x'}])
+    [('a.B', 'SpeedMhz', 'megahertz', 20, 1000000.0)]
+    >>> dbus_unit_rows([{'interface': 'a.B', 'property': 'P', 'unit': 'furlongs'}])
+    Traceback (most recent call last):
+    ...
+    ValueError: common/dbus_units.json: a.B P: unit 'furlongs' is not one of megahertz, kilohertz
+    >>> dbus_unit_rows([{'interface': 'a.B', 'property': 'P', 'unit': 'megahertz'}] * 2)
+    Traceback (most recent call last):
+    ...
+    ValueError: common/dbus_units.json: a.B P is listed twice
+    >>> dbus_unit_rows([{'interface': 'a.B', 'unit': 'megahertz'}])
+    Traceback (most recent call last):
+    ...
+    ValueError: common/dbus_units.json: an entry needs interface, property and unit
+    """
+    rows, seen = [], set()
+    for e in entries:
+        if not all(isinstance(e.get(k), str) and e.get(k) for k in ('interface', 'property', 'unit')):
+            raise ValueError('common/dbus_units.json: an entry needs interface, property and unit')
+        key = (e['interface'], e['property'])
+        if e['unit'] not in CONVERSIONS:
+            raise ValueError(f"common/dbus_units.json: {key[0]} {key[1]}: unit {e['unit']!r} is not one of "
+                             f"{', '.join(CONVERSIONS)}")
+        if key in seen:
+            raise ValueError(f'common/dbus_units.json: {key[0]} {key[1]} is listed twice')
+        seen.add(key)
+        to_unit, factor = CONVERSIONS[e['unit']]
+        rows.append((key[0], key[1], e['unit'], PLDM_NUMBER[to_unit], float(factor)))
+    return rows
+
+
 if sys.argv[1:] == ['--check']:
     import doctest
     r = doctest.testmod()
@@ -133,6 +173,7 @@ lines = [
     '',
     '#include <nst/types.hpp>',
     '',
+    '#include <array>',
     '#include <cstdint>',
     '',
     'namespace tal::nst',
@@ -172,6 +213,17 @@ for schema in schemas:
         lines.append('} // namespace knobs')
     lines.append(f'}} // namespace {ns}')
     lines.append('')
+try:
+    units = dbus_unit_rows(json.load(open(DBUS_UNITS))['dbus_units'])
+except ValueError as ex:
+    sys.exit(str(ex))
+lines.append('/** D-Bus properties whose unit is not a wire unit (common/dbus_units.json): the module converts a value')
+lines.append(' *  that rides on a record of such a property to the unit of its catalog row. */')
+lines.append(f'inline constexpr std::array<DbusUnit, {len(units)}> dbus_units{{{{')
+for interface, prop, unit, pldm, factor in units:
+    lines.append(f'    {{{q(interface)}, {q(prop)}, {q(unit)}, {pldm}, {factor!r}}},')
+lines.append('}};')
+lines.append('')
 lines.append('/** One entry per catalogue row (active or not); producers use the named constants above. */')
 lines.append('inline constexpr DefinitionRow rows[] = {')
 for schema in schemas:

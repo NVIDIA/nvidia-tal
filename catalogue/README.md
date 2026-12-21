@@ -26,6 +26,16 @@ cadence contract ("150ms", "30s"), `status` is written only for deferred or reti
 KnobType and `announce` says whether the module puts the knob on the NST wire. The manufacturer of every schema is
 the `manufacturer` value of `src/revision.json`, applied by the merge; it is not written per device file.
 
+**Unit of a D-Bus property** (`common/dbus_units.json`, outside the catalog): a row states the unit of the wire, and
+a producer hands a value over in the unit of its D-Bus property. Where the two differ (a GPU clock frequency is
+megahertz on D-Bus, hertz on the wire), the property is listed once in `common/dbus_units.json`:
+`{interface, property, unit, stated_in}`. The interface definitions state a unit only in their description text,
+so it is written down there with the sentence it was taken from. `gen_definitions.py` knows what each unit
+converts to (megahertz, kilohertz: to Hertz) and emits the table `tal::nst::dbus_units` (interface, property, unit,
+wire unit, factor); the module multiplies a value that rides on a record of a listed property when the row is in
+that wire unit. A catalog row does not name its D-Bus property: the record does. Nothing of this is in the schema
+database or on the wire.
+
 **A sensor type** (`src/sensor_types.json`): `{name, unit: {pldm: <DSP0251 code>}, type (value type), kind
 (reading | limit | margin | counter | state | set-point), description}`; only types a shipped schema uses, added when
 the first sensor of that type is added. Removed candidates are listed in COMMON_SENSOR_TYPES.md.

@@ -47,7 +47,13 @@ nst_catalogue_gen = custom_target(
         '@OUTPUT3@',
         '@OUTPUT4@',
     ],
-    depend_files: [catalogue_tools, files(catalogue_source_list)],
+    # common/dbus_units.json is not a catalog source (it states the unit of a
+    # D-Bus property), but the generator reads it for the unit table.
+    depend_files: [
+        catalogue_tools,
+        files(catalogue_source_list),
+        files(meson.project_source_root() / 'common/dbus_units.json'),
+    ],
     # Installed from here: the header, and the one-line revision file beside
     # the compiled database (the module compares it with its own build;
     # libnst has no Revision() accessor yet). The JSON files stay in the build.

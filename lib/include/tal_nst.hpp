@@ -169,6 +169,11 @@ class NstModule : public TelemetryHandler
         // api: ::nst::Device::AcquireReading precision; selects the wire
         // InstanceReadings* value table (zapp.fbs, pin 5d3df0df)
         ::nst::Nst::Precision precision = ::nst::Nst::Precision::FLOAT32;
+        // Factor from the unit of the record's D-Bus property to the unit
+        // of the catalog row (tal::nst::DbusUnit::scale), set when the
+        // property is in tal::nst::dbus_units and converts to the row's
+        // unit; 1 otherwise. Applied where a value goes to the library.
+        double scale = 1.0;
         std::atomic<bool> alive{true};
         // set by the worker when a library reading exists; read lock-free by
         // the producer path

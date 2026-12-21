@@ -68,13 +68,13 @@
    "name": "operating_speed",
    "type": "frequency",
    "period": "30s",
-   "description": "GPU graphics clock frequency, hertz (NSM Get Current Clock Frequency, graphics clock; megahertz on the device and on Redfish OperatingSpeedMHz, nsmd sends hertz)"
+   "description": "GPU graphics clock frequency, hertz (NSM Get Current Clock Frequency, graphics clock; megahertz on the device, on D-Bus and on Redfish OperatingSpeedMHz, converted for the stream)"
   },
   {
    "name": "dram_operating_speed",
    "type": "frequency",
    "period": "30s",
-   "description": "GPU memory (DRAM) clock frequency, hertz (NSM Get Current Clock Frequency, memory clock; megahertz on the device and on Redfish, nsmd sends hertz)"
+   "description": "GPU memory (DRAM) clock frequency, hertz (NSM Get Current Clock Frequency, memory clock; megahertz on the device, on D-Bus and on Redfish, converted for the stream)"
   }
  ],
  "knobs": [

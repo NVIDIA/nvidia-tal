@@ -762,6 +762,29 @@ bool NstModule::mapTelemetryLocked(const Key& key, const SensorMeta& meta,
         reg->schema = schema;
         reg->unit = sensor->unit;
         reg->precision = sensor->precision;
+        // The record's D-Bus property may be in a unit the wire does not
+        // have (megahertz; tal::nst::dbus_units, from common/dbus_units.json).
+        // When that unit converts to the unit of the row, every value of
+        // this key is multiplied on its way to the library; when it does
+        // not, the value is streamed as it is and that is said once.
+        if (const auto* dbus = tal::nst_catalogue::dbusUnit(interface,
+                                                            propName))
+        {
+            const auto* row = tal::nst_catalogue::row(meta.definition.schemaId,
+                                                      meta.definition.idOffset);
+            if (row != nullptr && row->pldmUnit == dbus->pldmUnit)
+            {
+                reg->scale = dbus->scale;
+            }
+            else
+            {
+                logs.push_back(
+                    {false, devicePath + " " + interface + " " + propName +
+                                ": the property is in " + dbus->unit +
+                                ", which does not convert to the unit of \"" +
+                                name + "\"; streamed without conversion"});
+            }
+        }
         if (auto old = registry_.find(key); old != registry_.end())
         {
             wireOwners_.erase(WireId{old->second->schema->schemaId,
@@ -1976,7 +1999,7 @@ void NstModule::workerRegister(
         {
             bool clamped = false;
             reg->reading->AddValue(
-                valueFor(reg->precision, pending->first, clamped));
+                valueFor(reg->precision, pending->first * reg->scale, clamped));
             setPending(true);
             ++addedSinceSuccess_;
             {
@@ -2198,7 +2221,8 @@ void NstModule::workerDrain() noexcept
         try
         {
             bool clamped = false;
-            reg.reading->AddValue(valueFor(reg.precision, item.value, clamped));
+            reg.reading->AddValue(
+                valueFor(reg.precision, item.value * reg.scale, clamped));
             saturated += clamped ? 1 : 0;
             setPending(true);
             ++added;

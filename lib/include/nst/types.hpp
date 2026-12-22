@@ -70,6 +70,21 @@ struct SchemaInfo
     const char* type = "";
 };
 
+/** The unit of a D-Bus property that is not a unit of the wire, as the
+ *  generated header tabulates it (tal::nst::dbus_units, from
+ *  common/dbus_units.json): megahertz, where the wire has hertz. The module
+ *  multiplies a value by `scale` when the record it rides on is this
+ *  property and the catalog row of the value is in `pldmUnit`. Nothing of
+ *  this is sent. */
+struct DbusUnit
+{
+    const char* interface;
+    const char* property;
+    const char* unit;  /**< the unit of the property, as a word */
+    uint16_t pldmUnit; /**< the wire unit it converts to (DSP0251 code) */
+    double scale;      /**< factor from `unit` to `pldmUnit` */
+};
+
 /** One catalog row as the generated header tabulates it (tal::nst::rows):
  *  for unit tests and tools, never for producers. */
 struct DefinitionRow

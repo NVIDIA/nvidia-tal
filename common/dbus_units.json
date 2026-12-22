@@ -1,0 +1,17 @@
+{
+ "note": "Unit of a D-Bus property, for properties whose interface definition states the unit only in its description text. A fact about the property, independent of any nvidia-tal module; one entry per property, with the sentence it was taken from. Read today by the NST catalog generator (catalogue/tools/gen_definitions.py): the NST module converts a value of a listed property to the unit of its catalog row.",
+ "dbus_units": [
+  {
+   "interface": "xyz.openbmc_project.Inventory.Item.Cpu.OperatingConfig",
+   "property": "OperatingSpeed",
+   "unit": "megahertz",
+   "stated_in": "phosphor-dbus-interfaces, xyz/openbmc_project/Inventory/Item/Cpu/OperatingConfig.interface.yaml: 'The operating speed of the processor in MHz.'"
+  },
+  {
+   "interface": "xyz.openbmc_project.Inventory.Item.Dimm",
+   "property": "MemoryConfiguredSpeedInMhz",
+   "unit": "megahertz",
+   "stated_in": "phosphor-dbus-interfaces, xyz/openbmc_project/Inventory/Item/Dimm.interface.yaml: 'Configured clock speed to Memory, in megahertz.'"
+  }
+ ]
+}

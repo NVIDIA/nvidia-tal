@@ -228,6 +228,8 @@ struct FakeNst : ::nst::Nst
     std::atomic<uint64_t> dispatches{0};
     std::atomic<uint64_t> manifests{0};
     std::atomic<uint64_t> adds{0};
+    // every value handed to AddValue, as a double, in order (under mutex)
+    std::vector<double> values;
     std::atomic<uint64_t> acquires{0};
     std::atomic<uint64_t> releases{0};
     std::atomic<uint64_t> removes{0};
@@ -439,8 +441,13 @@ void FakeDevice::RemoveSensor(int32_t)
     }
 }
 
-void FakeReading::AddValue(Precision)
+void FakeReading::AddValue(Precision value)
 {
+    {
+        std::lock_guard<std::mutex> lock(owner.mutex);
+        owner.values.push_back(
+            std::visit([](auto v) { return static_cast<double>(v); }, value));
+    }
     ++owner.adds;
     owner.hang(owner.addValueHangMs);
     if (owner.addValueThrows)
@@ -3237,8 +3244,8 @@ TEST(NstModuleRegistration, GeneratedRowUnitsMatchTheLoadedDatabase)
 
 TEST(NstModuleRegistration, AddedRowsKeepTheirOffsetUnitAndValueType)
 {
-    // The rows of catalog revision 2026.12.21a: a receiver decodes a value
-    // by (schema id, offset), so the offset, the PLDM unit (DSP0251: 2
+    // The rows added in catalog revision 2026.12.21a: a receiver decodes a
+    // value by (schema id, offset), so the offset, the PLDM unit (DSP0251: 2
     // degrees C, 5 volts, 7 watts, 20 hertz) and the value type of each are
     // pinned here against the generated constants and the loaded database.
     struct Expected
@@ -3336,6 +3343,103 @@ struct Feed : public ::testing::Test
         ASSERT_TRUE(m.streaming());
     }
 };
+
+/** A record under a D-Bus key of its own (not a Sensor.Value). */
+static tal::TelemetryData
+    propertyRecord(const std::string& path, const std::string& interface,
+                   const std::string& property, const tal::nst::Definition* def,
+                   std::string_view identity,
+                   nv::sensor_aggregation::DbusVariantType value)
+{
+    tal::TelemetryData d = record(path, def, identity, 0.0);
+    d.interface = interface;
+    d.propName = property;
+    d.value = std::move(value);
+    return d;
+}
+
+// common/dbus_units.json states the unit of a D-Bus property that is not a
+// unit of the wire: megahertz for the two GPU clock frequencies, whose
+// catalog rows are in hertz. A record of such a property is converted for
+// the stream; the producer hands the megahertz record over once.
+TEST_F(Feed, RecordOfAPropertyInAnotherUnitIsConvertedToTheRowUnit)
+{
+    const auto* speed = &tal::nst::gpu::operating_speed;
+    const auto* dram = &tal::nst::gpu::dram_operating_speed;
+    feed(m,
+         propertyRecord(
+             "/gpu0", "xyz.openbmc_project.Inventory.Item.Cpu.OperatingConfig",
+             "OperatingSpeed", speed, kGpu0, uint32_t{120}));
+    feed(m, propertyRecord(
+                "/gpu0/dimm", "xyz.openbmc_project.Inventory.Item.Dimm",
+                "MemoryConfiguredSpeedInMhz", dram, kGpu0, uint16_t{4752}));
+    ASSERT_TRUE(waitFor([&] { return m.counters().valuesAdded == 2; }));
+    {
+        std::lock_guard<std::mutex> lock(fake.mutex);
+        // the first values waited for their readings (C.5)
+        ASSERT_EQ(fake.values.size(), 2u);
+        EXPECT_DOUBLE_EQ(fake.values[0], 120e6);
+        EXPECT_DOUBLE_EQ(fake.values[1], 4752e6);
+        fake.values.clear();
+    }
+    // the steady path (the batch queue) converts as well
+    feed(m,
+         propertyRecord(
+             "/gpu0", "xyz.openbmc_project.Inventory.Item.Cpu.OperatingConfig",
+             "OperatingSpeed", speed, kGpu0, uint32_t{3000}));
+    ASSERT_TRUE(waitFor([&] { return m.counters().valuesAdded == 3; }));
+    {
+        std::lock_guard<std::mutex> lock(fake.mutex);
+        ASSERT_EQ(fake.values.size(), 1u);
+        EXPECT_DOUBLE_EQ(fake.values[0], 3e9);
+    }
+}
+
+// A property that is not in the table is in the unit of its row: no
+// conversion, whatever the row. A listed property whose unit does not
+// convert to the unit of the row it is handed over with (megahertz for a
+// row in watts) is streamed as it is.
+TEST_F(Feed, OtherPropertiesAndUnitsThatDoNotConvertAreStreamedAsTheyAre)
+{
+    const auto* speed = &tal::nst::gpu::operating_speed;
+    feed(m,
+         propertyRecord(
+             "/gpu0", "xyz.openbmc_project.Inventory.Item.Cpu.OperatingConfig",
+             "OperatingSpeedHz", speed, kGpu0, 120e6));
+    feed(m, record("/gpu0/temp", temp, kGpu0, 42.0));
+    feed(m, propertyRecord(
+                "/gpu0/odd",
+                "xyz.openbmc_project.Inventory.Item.Cpu.OperatingConfig",
+                "OperatingSpeed", power, kGpu0, uint32_t{120}));
+    ASSERT_TRUE(waitFor([&] { return m.counters().valuesAdded == 3; }));
+    std::lock_guard<std::mutex> lock(fake.mutex);
+    ASSERT_EQ(fake.values.size(), 3u);
+    EXPECT_DOUBLE_EQ(fake.values[0], 120e6);
+    EXPECT_DOUBLE_EQ(fake.values[1], 42.0);
+    EXPECT_DOUBLE_EQ(fake.values[2], 120.0);
+}
+
+// The generated unit table: the two properties of common/dbus_units.json,
+// megahertz, converting to hertz (DSP0251 unit 20) by a factor of a
+// million.
+TEST(NstModuleRegistration, GeneratedDbusUnitTableHasTheTwoClockProperties)
+{
+    ASSERT_EQ(tal::nst::dbus_units.size(), 2u);
+    for (const auto& unit : tal::nst::dbus_units)
+    {
+        EXPECT_EQ(std::string_view(unit.unit), "megahertz") << unit.property;
+        EXPECT_EQ(unit.pldmUnit, 20) << unit.property;
+        EXPECT_DOUBLE_EQ(unit.scale, 1e6) << unit.property;
+    }
+    EXPECT_EQ(std::string_view(tal::nst::dbus_units[0].interface),
+              "xyz.openbmc_project.Inventory.Item.Cpu.OperatingConfig");
+    EXPECT_EQ(std::string_view(tal::nst::dbus_units[0].property),
+              "OperatingSpeed");
+    EXPECT_EQ(std::string_view(tal::nst::dbus_units[1].interface),
+              "xyz.openbmc_project.Inventory.Item.Dimm");
+    EXPECT_EQ(std::string_view(tal::nst::dbus_units[1].property),
+              "MemoryConfiguredSpeedInMhz");
+}
 
 TEST_F(Feed, FirstRecordWithDefinitionAndIdentityRegistersAndStreamsItsValue)
 {

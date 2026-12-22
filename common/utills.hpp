@@ -63,5 +63,13 @@ struct TelemetryData
     // the OpenBMC builds) does not fire for them when a producer's
     // eight-field positional initializer leaves them out.
     std::string_view identity = {};
+    // How often the producer updates this value, in milliseconds: the
+    // producer's own polling fact for this sensor (its cycle time for a
+    // sensor read every cycle, its refresh limit for one read in turn).
+    // 0: not stated. The module does not act on it: it is reported in the
+    // device read-out beside the sensor id. Appended last with a default
+    // member initializer, so the initializers of the fields above compile
+    // unchanged.
+    uint32_t periodMs = 0;
 };
 } // namespace tal

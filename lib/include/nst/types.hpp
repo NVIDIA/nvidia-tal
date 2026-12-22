@@ -236,6 +236,11 @@ struct DeviceReadout
     std::string catalogueRevision;
     /** Device.SensorIds: every registered wire sensor id, sorted */
     std::vector<int32_t> sensorIds;
+    /** the period the producer stated for each entry of sensorIds, in
+     *  milliseconds, same order and length; 0 = not stated
+     *  (TelemetryData::periodMs). Known to the module, not a D-Bus
+     *  property. */
+    std::vector<uint32_t> sensorPeriodsMs;
     /** Device.Knobs: every announced knob, sorted by type, index */
     std::vector<KnobReadout> knobs;
     bool operator==(const DeviceReadout&) const = default;

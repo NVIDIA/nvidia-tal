@@ -48,6 +48,10 @@ foreach name, srcs : nst_tests
         # build generated and compiled.
         env: {'NST_CATALOGUE': nst_schema_db_bin.full_path()},
         depends: [nst_catalogue_gen, nst_schema_db_bin],
+        # nst_module_test waits out the module's debounce in many cases
+        # and runs for about 25 s; the sanitizer pass of the CI is slower
+        # and crossed meson's default of 30 s.
+        timeout: name == 'nst_module_test' ? 180 : 30,
     )
 endforeach
 

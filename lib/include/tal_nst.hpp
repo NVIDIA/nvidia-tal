@@ -65,6 +65,13 @@ struct SensorMeta
      *  (contract v3) always registers slot 0.
      *  wire: zapp.fbs Reading.sensor_id int32 (pin 5d3df0df) */
     uint32_t slot = 0;
+    /** how often the producer updates the value, in milliseconds; 0 = not
+     *  stated (TelemetryData::periodMs). Reported in the device read-out
+     *  (DeviceReadout::sensorPeriodsMs); never sent on the wire: libnst's
+     *  SensorInfo has no period. A later record of the key that carries a
+     *  definition and states another period replaces it; one that states
+     *  none leaves it. */
+    uint32_t periodMs = 0;
 };
 
 /** Locator index value meaning "omitted" (spec 1.5 14.6.1). */
@@ -884,6 +891,9 @@ class NstModule : public TelemetryHandler
     /** What the current subscriber was last told, by identity; worker-owned
      *  (publishReadouts diffs against it, the subscribe job clears it). */
     std::map<std::string, tal::nst::DeviceReadout> publishedReadouts_;
+    /** A read-out rebuild for a changed period is queued on the worker and
+     *  has not started: later changes ride on it. Guarded by mutex_. */
+    bool periodPublishQueued_ = false;
     std::vector<PendingTelemetry> pendingTelemetry_; // registered while Loading
     std::map<Key, size_t, KeyLess>
         pendingIndex_; // key -> index in pendingTelemetry_

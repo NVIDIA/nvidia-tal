@@ -169,12 +169,43 @@ class NstModule::Worker
         [[maybe_unused]] const ssize_t n = ::write(fd_, &one, sizeof(one));
     }
 
+    /** The debounce of a manifest change: a pending one is kept, so a
+     *  burst of changes is handled once, `delay` after the first. */
     void armManifest(std::chrono::milliseconds delay)
     {
         if (manifestTimer_ && !manifestTimer_->isEnabled())
         {
             manifestTimer_->restartOnce(delay);
         }
+    }
+    /** Disarms the debounce; true when it was pending. */
+    bool cancelManifest()
+    {
+        if (!manifestTimer_ || !manifestTimer_->isEnabled())
+        {
+            return false;
+        }
+        manifestTimer_->setEnabled(false);
+        return true;
+    }
+    /** One shot: the next part of a manifest round, or the next round; a
+     *  new delay replaces a pending one. */
+    void armManifestRound(std::chrono::milliseconds delay)
+    {
+        if (manifestRoundTimer_)
+        {
+            manifestRoundTimer_->restartOnce(delay);
+        }
+    }
+    /** Disarms the round timer; true when it was pending. */
+    bool cancelManifestRound()
+    {
+        if (!manifestRoundTimer_ || !manifestRoundTimer_->isEnabled())
+        {
+            return false;
+        }
+        manifestRoundTimer_->setEnabled(false);
+        return true;
     }
     void armDispatch(std::chrono::milliseconds delay)
     {
@@ -238,7 +269,10 @@ class NstModule::Worker
                 event, fd_, EPOLLIN,
                 [this](sdeventplus::source::IO&, int, uint32_t) { drain(); });
             manifestTimer_ = std::make_unique<MonoTimer>(
-                event, [this](MonoTimer&) { owner_.workerManifestNow(); });
+                event, [this](MonoTimer&) { owner_.workerManifestChanged(); });
+            manifestRoundTimer_ = std::make_unique<MonoTimer>(
+                event,
+                [this](MonoTimer&) { owner_.workerManifestRoundTimer(); });
             dispatchTimer_ = std::make_unique<MonoTimer>(
                 event, [this](MonoTimer&) { owner_.workerDispatch(); });
             settingsTimer_ = std::make_unique<MonoTimer>(
@@ -276,6 +310,7 @@ class NstModule::Worker
                 settings_ = nullptr;
             }
             manifestTimer_.reset();
+            manifestRoundTimer_.reset();
             dispatchTimer_.reset();
             settingsTimer_.reset();
             recoveryTimer_.reset();
@@ -327,6 +362,7 @@ class NstModule::Worker
     std::deque<std::function<void()>> jobs_;
     std::atomic<bool> exitRequested_{false};
     std::unique_ptr<MonoTimer> manifestTimer_;
+    std::unique_ptr<MonoTimer> manifestRoundTimer_;
     std::unique_ptr<MonoTimer> dispatchTimer_;
     std::unique_ptr<MonoTimer> settingsTimer_;
     std::unique_ptr<MonoTimer> recoveryTimer_;
@@ -1849,6 +1885,32 @@ void NstModule::runRecoveryNowForTest()
     }
 }
 
+void NstModule::runManifestRoundTimerNowForTest()
+{
+    if (worker_)
+    {
+        worker_->post([this] {
+            if (worker_->cancelManifestRound())
+            {
+                workerManifestRoundTimer();
+            }
+        });
+    }
+}
+
+void NstModule::runManifestDebounceNowForTest()
+{
+    if (worker_)
+    {
+        worker_->post([this] {
+            if (worker_->cancelManifest())
+            {
+                workerManifestChanged();
+            }
+        });
+    }
+}
+
 void NstModule::postForTest(std::function<void()> job)
 {
     if (worker_)
@@ -1979,6 +2041,20 @@ void NstModule::workerRegister(
         {
             ++entry->boundSensors; // first time in this device's manifest
         }
+        // In the library's manifest from here on, whatever becomes of the
+        // reading: a manifest round announces it. New in the manifest is a
+        // change of its own, armed here so that the sensor is announced
+        // after the debounce also when the reading below is not handed
+        // back or the library throws; a re-add (lost-reading retry, detail)
+        // keeps the id and arms nothing here.
+        if (const auto at = std::lower_bound(entry->manifestSensors.begin(),
+                                             entry->manifestSensors.end(),
+                                             sensorId);
+            at == entry->manifestSensors.end() || *at != sensorId)
+        {
+            entry->manifestSensors.insert(at, sensorId);
+            worker_->armManifest(kManifestDebounce);
+        }
         reg->device = entry->device;
         // interval_ms 0 (api: uint64_t): the library stamps each value with
         // its own clock; the producer's timestamp never reaches the wire.
@@ -2064,11 +2140,19 @@ void NstModule::workerUnregister(
     const bool hadReading = reg->reading != nullptr;
     try
     {
+        const int32_t sensorId = wireSensorId(reg->sensorId);
+        // No longer announced, whatever the library answers below: it
+        // refuses a manifest part that names a sensor it does not have.
+        if (auto it = devices_.find(reg->meta.identity.value);
+            it != devices_.end())
+        {
+            std::erase(it->second.manifestSensors, sensorId);
+        }
         if (hadReading)
         {
             reg->device->ReleaseReading(reg->reading);
         }
-        reg->device->RemoveSensor(wireSensorId(reg->sensorId));
+        reg->device->RemoveSensor(sensorId);
     }
     catch (const std::exception& e)
     {
@@ -2558,6 +2642,7 @@ void NstModule::workerApplyConfig(bool enabled, std::string endpoint,
         return;
     }
     const bool wasEnabled = enabled_;
+    const bool wasActive = active_;
     enabled_ = enabled;
     // A configuration has reached the module, whether from the settings
     // object or from a daemon calling applyConfig itself: the participant
@@ -2584,16 +2669,15 @@ void NstModule::workerApplyConfig(bool enabled, std::string endpoint,
             if (!endpoint.empty())
             {
                 nst_->SetConfig(::nst::ConfigKey::ENDPOINT_URL, endpoint);
-                // api: both numeric keys take ConfigValue uint64_t;
-                // kPacketSize is uint64_t, the interval count is a positive
-                // constexpr (static_assert below) so the cast widens only.
-                static_assert(kManifestInterval.count() > 0);
+                // api: the numeric key takes ConfigValue uint64_t, which
+                // kPacketSize is.
                 nst_->SetConfig(::nst::ConfigKey::TRANSPORT_PACKET_SIZE,
                                 kPacketSize);
-                nst_->SetConfig(::nst::ConfigKey::MANIFEST_AUTO_SEND, true);
-                nst_->SetConfig(
-                    ::nst::ConfigKey::MANIFEST_INTERVAL_MS,
-                    static_cast<uint64_t>(kManifestInterval.count()));
+                // No automatic send by the library: its manifest timer
+                // sends the whole manifest in one go under its state lock.
+                // The module sends it in parts (workerManifestStep) and
+                // repeats the round itself every kManifestInterval.
+                nst_->SetConfig(::nst::ConfigKey::MANIFEST_AUTO_SEND, false);
                 nst_->SetConfig(::nst::ConfigKey::TELEMETRY_AUTO_SEND, false);
             }
             endpoint_ = endpoint;
@@ -2643,6 +2727,7 @@ void NstModule::workerApplyConfig(bool enabled, std::string endpoint,
     {
         active_ = false;
         applyRejected_ = true; // the read-out says InvalidConfiguration
+        stopManifestRound();   // inactive: nothing to announce to
         failure(Fail::Config, e.what());
         publishState();
         return;
@@ -2665,8 +2750,17 @@ void NstModule::workerApplyConfig(bool enabled, std::string endpoint,
     {
         rearm(); // a new configuration always gets a fresh start
     }
-    if (active_ && (endpointChanged || (enabled_ && !wasEnabled)))
+    if (!active_)
     {
+        // Switched off or no endpoint: the round in progress ends here and
+        // its timer is disarmed; the next activation starts a fresh one.
+        stopManifestRound();
+    }
+    else if (endpointChanged || (enabled_ && !wasEnabled) || !wasActive)
+    {
+        // A new listener, or the library active again (also after an
+        // apply the library had rejected): every entry from the start.
+        // Nothing else arms the periodic round.
         workerManifestNow();
     }
     logLine(LogLevel::Info,
@@ -2695,23 +2789,133 @@ void NstModule::rearm() noexcept
 
 void NstModule::workerManifestNow() noexcept
 {
+    publishReadouts();
+    startManifestRound();
+}
+
+void NstModule::workerManifestChanged() noexcept
+{
     // The read-out follows every manifest change, streaming or not:
     // devices register before streaming is enabled.
     publishReadouts();
+    if (manifestRoundRunning_)
+    {
+        // The round in progress reads the devices as they are at each
+        // tick, so it stays valid, but it may already be past the device
+        // that changed: one full round follows it.
+        manifestRoundAgain_ = true;
+        return;
+    }
+    startManifestRound();
+}
+
+void NstModule::workerManifestRoundTimer() noexcept
+{
+    if (manifestRoundRunning_)
+    {
+        workerManifestStep();
+        return;
+    }
+    startManifestRound();
+}
+
+void NstModule::stopManifestRound() noexcept
+{
+    manifestRound_.clear();
+    manifestRoundNext_ = 0;
+    manifestRoundAfter_.reset();
+    manifestRoundRunning_ = false;
+    manifestRoundFailed_ = false;
+    manifestRoundAgain_ = false;
+    worker_->cancelManifestRound();
+}
+
+void NstModule::startManifestRound() noexcept
+{
+    stopManifestRound();
     if (!nst_ || !active_)
     {
         return; // the library drops a manifest while inactive anyway
     }
-    try
+    manifestRound_.reserve(devices_.size());
+    for (const auto& [identity, entry] : devices_)
     {
-        nst_->DispatchManifest();
+        manifestRound_.push_back(identity);
+    }
+    manifestRoundRunning_ = true;
+    workerManifestStep(); // the first part goes out now
+}
+
+void NstModule::workerManifestStep() noexcept
+{
+    // A round runs only while the library is active: it starts active
+    // (startManifestRound) and workerApplyConfig, the one place that turns
+    // the library inactive, stops it before returning.
+    size_t budget = kManifestChunkSensors;
+    while (budget > 0 && manifestRoundNext_ < manifestRound_.size())
+    {
+        // The device as it is now: removed since the round began, or with
+        // nothing (more) to announce, it is passed over.
+        const auto it = devices_.find(manifestRound_[manifestRoundNext_]);
+        if (it == devices_.end())
+        {
+            ++manifestRoundNext_;
+            manifestRoundAfter_.reset();
+            continue;
+        }
+        const std::vector<int32_t>& ids = it->second.manifestSensors;
+        const auto first = manifestRoundAfter_
+                               ? std::upper_bound(ids.begin(), ids.end(),
+                                                  *manifestRoundAfter_)
+                               : ids.begin();
+        const size_t left = static_cast<size_t>(ids.end() - first);
+        const size_t count = std::min(budget, left);
+        if (count == left)
+        {
+            ++manifestRoundNext_; // this part ends the device
+            manifestRoundAfter_.reset();
+        }
+        else
+        {
+            manifestRoundAfter_ = first[count - 1];
+        }
+        if (count == 0)
+        {
+            continue;
+        }
+        budget -= count;
+        try
+        {
+            // api: DispatchSensorManifest(const int32_t*, size_t): the
+            // entries go out in packets of kPacketSize; it throws, and
+            // sends nothing, when the device does not have one of the ids.
+            it->second.device->DispatchSensorManifest(&*first, count);
+        }
+        catch (const std::exception& e)
+        {
+            // The cursor is already past this part: the round goes on, so
+            // one refused part cannot keep the other devices unannounced.
+            // Not a streaming failure: it never suspends (failure()).
+            manifestRoundFailed_ = true;
+            failure(Fail::Manifest, e.what());
+        }
+    }
+    if (manifestRoundNext_ < manifestRound_.size())
+    {
+        worker_->armManifestRound(kManifestGap);
+        return;
+    }
+    const bool failed = manifestRoundFailed_;
+    const bool again = manifestRoundAgain_;
+    stopManifestRound();
+    if (!failed)
+    {
         std::lock_guard<std::mutex> lock(mutex_);
         ++counters_.manifests;
     }
-    catch (const std::exception& e)
-    {
-        failure(Fail::Manifest, e.what());
-    }
+    // The next round: at once (one tick) when a change came during this
+    // one, otherwise the periodic repeat, also after a refused part.
+    worker_->armManifestRound(again ? kManifestGap : kManifestInterval);
 }
 
 /** Worker thread: read the settings object. The read is asynchronous: this

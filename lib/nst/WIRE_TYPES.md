@@ -43,12 +43,13 @@ Rules applied:
 | lib/include/tal_nst.hpp:`Item::value` -> `valueFor` | `double` | `Reading::Precision` variant (`int16_t, uint16_t, int32_t, uint32_t, float, double, uint8_t, bool`) | `InstanceReadings<Type>.values` | checked | integer targets saturate at the type's limits and count `valuesSaturated`; float32 may become +/-inf (representable); NaN dropped earlier (`nanSkipped`) |
 | lib/include/tal_nst.hpp:`Item::timestamp`, `updateTelemetry(… uint64_t timestamp …)` | `uint64_t` | not passed; `AcquireReading(…, uint64_t interval_ms = 0)` | `InstanceReadings.start_ms: uint64` (library clock) | n/a | the producer timestamp never reaches the wire; the library stamps each value |
 | lib/include/tal_nst.hpp:`kPacketSize` | `uint64_t` 1180 (was `size_t` + cast) | `ConfigValue uint64_t` for `ConfigKey::TRANSPORT_PACKET_SIZE` | `PayloadSize uint16` (spec 9.1; hard limit 65507) | yes | `static_assert(kPacketSize <= kWireMaxPacketSize)`; relay-measured bound, see comment |
-| lib/include/tal_nst.hpp:`kManifestInterval` | `std::chrono::milliseconds` 300000 | `ConfigValue uint64_t` for `ConfigKey::MANIFEST_INTERVAL_MS` | none (timer) | yes (widening) | `static_assert(count() > 0)` before the `uint64_t` cast |
+| lib/include/tal_nst.hpp:`kManifestInterval` | `std::chrono::milliseconds` 300000 | none: the module's own round timer (`ConfigKey::MANIFEST_INTERVAL_MS` is no longer set, `MANIFEST_AUTO_SEND` is false) | none (timer) | n/a | |
+| lib/include/tal_nst.hpp:`DeviceEntry::manifestSensors`, `manifestRoundAfter_` | `std::vector<int32_t>`, `std::optional<int32_t>` | `Device::DispatchSensorManifest(const int32_t* sensor_ids, size_t count)`: a contiguous run of the vector is passed as is | `Sensor.sensor_id: int32` | yes | the values `wireSensorId()` produced for `AddSensor`, sorted; at most `kManifestChunkSensors` (a `size_t`) per call |
 | lib/include/tal_nst.hpp:`DeviceEntry::deviceId`, `DeviceEntry::schemaId` | `uint64_t`, `uint32_t` | `Nst::AddDevice` | `DeviceURN.device_id: uint64`, `Namespace.schema_id: uint32` | yes | same values as the registration |
 | lib/include/tal_nst.hpp:`DeviceEntry::detail` | `nst::DeviceDetail` (7 `std::string`) | `nst::DeviceDetail` (per `SensorInfo` at `AddSensor`; re-`AddSensor` replaces the manifest entry) | `DeviceDetail` table, all `string`, `model_name` required | yes | no maximum length in zapp.fbs or spec 13.2.4 (checked); `model_name` forced non-empty (schema name, else "unknown"); `type`, `id`, `model_name`, `serial_number` filled from the producer's `describeDevice` per the schema rules (`nst_detail`, README.md); `manufacturer`, `model_version`, `hw_revision` left empty (not sent); the manifest must fit `kPacketSize` or the library throws (counted `Manifest`) |
 | lib/include/tal_nst.hpp:`WireId` | `tuple<uint32_t, uint64_t, uint32_t>` | none (internal owner map) | `Namespace.schema_id`, `DeviceURN.device_id`, `Reading.sensor_id` | yes | sensor id stored unsigned, <= `kMaxSensorId` |
 | lib/include/tal_nst.hpp:`Counters::*`, `libStats_` | `uint64_t` | `Nst::GetStatisticsCounter` returns `uint64_t` (only with `NST_ENABLE_STATISTICS`; sampled on the worker after each Dispatch into `libStats_`, see STATISTICS.md) | none | yes | our own counters, same width as the library statistics |
-| lib/include/tal_nst.hpp:`SetConfig` bool/string keys | `bool`, `std::string` | `ConfigValue` `bool` / `std::string` (ACTIVE, MANIFEST_AUTO_SEND, TELEMETRY_AUTO_SEND, ENDPOINT_URL, ACTUATION_ENDPOINT_URL) | none | yes | |
+| lib/include/tal_nst.hpp:`SetConfig` bool/string keys | `bool`, `std::string` | `ConfigValue` `bool` / `std::string` (ACTIVE, MANIFEST_AUTO_SEND (always false), TELEMETRY_AUTO_SEND, ENDPOINT_URL, ACTUATION_ENDPOINT_URL) | none | yes | |
 | lib/nst/nst_identity.hpp:`ianaNvidia` | `constexpr uint32_t` 5703 | `Nst::AddDevice(uint32_t iana_id, …)` | `Namespace.iana_id: uint32` | yes | the catalog also carries `SchemaDb::ianaId` (5703); `deviceFor` passes the constant |
 | lib/nst/nst_identity.hpp:`deviceIdMask` | `constexpr uint64_t` 2^62-1 | `AddDevice device_id` "62-bit" | `DeviceURN.device_id: uint64` (UUIDv8 variant bits 64-65) | yes | |
 | lib/nst/nst_identity.hpp:`schemaIdMask` | `constexpr uint32_t` 2^28-1 | `AddDevice schema_id` "28-bit" | `Namespace.schema_id: uint32` (UUIDv8 version bits 48-51) | yes | same bound as `SchemaDb::maxSchemaId` |
@@ -141,7 +142,9 @@ integration suite ran.
 
 The guard is `lib/nst/test/nst_wire_schema_test.cpp` (meson test
 `nst_wire_schema_test`, run with the other module tests). It drives the real
-library the way the module does, with a UDP socket on 127.0.0.1 as the
+library the way the module does (the manifest through
+`Device::DispatchSensorManifest`, whose payload it also compares byte for
+byte with the library's whole-manifest send), with a UDP socket on 127.0.0.1 as the
 endpoint, receives the datagrams and walks them with its own FlatBuffers
 reader (hand-written slot numbers, union tags and widths; it never includes
 `zapp_generated.h`, which would move with the library). The constants it

@@ -52,9 +52,12 @@ their absence an error, the platform recipe sets it explicitly;
   channel: 16 UUID bytes derived from the identity plus an index the module
   always omits (`nst_knobs.hpp:131-140`, `kLocatorIndexOmitted` at
   `tal_nst.hpp:72`).
-- **Manifest**: the libnst message that lists every sensor and knob of a
-  device with its `DeviceDetail` (type, id, model name, serial). Sent by
-  `workerManifestNow` (`nst_module.cpp:2563`).
+- **Manifest**: the libnst message that lists the sensors of a device
+  with its `DeviceDetail` (type, id, model name, serial). The module sends
+  it in parts, one device at a time (`workerManifestStep`,
+  `nst_module.cpp`); see "Manifest timing".
+- **Round**: one pass over every device that announces each of its sensors
+  once, in parts of at most `kManifestChunkSensors` entries.
 - **Knob**: a writable value the producer exposes (a power limit) that the
   NST controller may set; the module runs the producer's setter on the
   producer's own loop (`nst_knobs.hpp:36-39`).
@@ -70,8 +73,8 @@ their absence an error, the platform recipe sets it explicitly;
 - **Re-arm**: leaving the suspended state: counters cleared, lost readings
   re-acquired, manifest sent again (`rearm` `nst_module.cpp:2547`).
 - **Settle**: the 1 s debounce after a manifest-changing event before one
-  manifest goes out (`kManifestDebounce` `tal_nst.hpp:284`,
-  `Worker::armManifest` `nst_module.cpp:171-177`).
+  manifest round goes out (`kManifestDebounce` in `tal_nst.hpp`,
+  `Worker::armManifest` in `nst_module.cpp`).
 
 ## Architecture
 
@@ -88,7 +91,7 @@ their absence an error, the platform recipe sets it explicitly;
                                         (sd_event loop, timers, settings read,
                                          read-out diff -> producer's post)
                                             │  AddDevice / AddSensor / AddValue /
-                                            │  Dispatch / DispatchManifest / SetConfig
+                                            │  Dispatch / DispatchSensorManifest / SetConfig
                                             ▼
                                           libnst ──udp://host:port──▶ NST gateway ──▶ collector
                                             ▲                              (nst-gateway-openbmc)
@@ -107,7 +110,7 @@ Three threads touch the module:
 | thread | what it does | code |
 |---|---|---|
 | producer thread (the daemon's loop) | `updateRecord` per record: registry lookup, first-sight registration (catalog lookup, SHA-256, map inserts), rebind, queue push; `describeDevice`, `registerKnob`, `unregister*` copy their inputs and post one job. No D-Bus, no file I/O, no libnst call except the in-memory `SchemaDatabase::FindSensor` at first sight (`nst_module.cpp:627`). Log lines composed under the lock are written after it (`DeferredLogs`, `emitLogs` `:544`). | `tal_nst.hpp:85-93`, `updateRecord :1160-1284`, `contained :783` |
-| module worker thread | owns the libnst instance and every call on it, the catalog read, the settings read and its retry, the manifest / dispatch / recovery timers, and the read-out publish (`publishReadouts`: diff, one callback per changed device handed to the producer's `post`) | `Worker :60-325`, `tal_nst.hpp:94-102` |
+| module worker thread | owns the libnst instance and every call on it, the catalog read, the settings read and its retry, the manifest debounce / manifest round / dispatch / recovery timers, and the read-out publish (`publishReadouts`: diff, one callback per changed device handed to the producer's `post`) | `Worker :60-325`, `tal_nst.hpp:94-102` |
 | libnst actuation thread | runs `KnobRegistry::onRequest`: finds the knob, marks it busy, posts the producer's setter onto the producer's loop and waits up to `kApplyTimeout`; never runs the setter itself | `nst_knobs.cpp:369-510`, `nst_knobs.hpp:43-45` |
 
 Lock order. `mutex_` (registry, counters, published state) is taken first;
@@ -183,6 +186,10 @@ The four test programs hold 200 tests (`nst_knobs_test` 29,
 | a failed Dispatch resets the readings and opens one probe batch | `FirstDispatchFailureResetsReadingsAndStopsAdding`, `DispatchThrowIsAFailureToo`, `AddValueFailureResetsTheReadings`, `ValueStoredDuringAResetIsNotFlushedLater` |
 | 10 consecutive failures suspend and arm recovery | `TenFailuresSuspendAndArmRecovery` |
 | recovery re-arms, resets and sends the manifest; success resets the backoff | `RecoverySucceedsAndSendsManifest` |
+| the manifest goes out in rounds of per-device parts, at most 128 entries a tick; the library's automatic send is off | `ARoundCoversEverySensorOfEveryDeviceOnceInChunks`, `TheLibrarysAutomaticManifestSendIsOff`, wire guard `ManifestPartEqualsTheWholeManifest` |
+| a change during a round is followed by one full round; a switch-off stops the round, a switch-on starts a fresh one | `AChangeDuringARoundIsFollowedByAFullRound`, `SwitchOffDuringARoundStopsItAndSwitchOnStartsAFreshOne`, `ActivationAfterARejectedApplyStartsARound` |
+| a removed device is never called again; a refused part is counted and skipped; the round repeats every 5 min without a read-out publish | `ARemovedDeviceIsNeverTouchedAfterRemoval`, `ARefusedPartIsCountedAndTheRoundGoesOn`, `ThePeriodicRoundRepeatsWithoutPublishingTheReadout` |
+| a sensor new in the library's manifest is announced after the settle also when its reading is not handed back or the library throws; a retry that adds nothing new arms nothing | `ANewSensorIsAnnouncedAlsoWhenItsReadingIsNotAcquired` |
 | recovery without success doubles the backoff; disable cancels, enable re-arms | `RecoveryWithoutSuccessDoublesTheBackoff`, `RecoveryTimerDoesNothingOnceStreamingIsDisabled`, `RecoveryWhenNotSuspendedIsANoOp` |
 | a lost reading is retried without a suspension, at the doubling backoff | `LostReadingIsReacquiredWithoutASuspension`, `LostReadingRetryBacksOff`, `ReleaseFailureDuringResetLeavesTheReadingUntilRearm` |
 | endpoint form: numeric host, UDP only | `EndpointFormIsNumericUdpOnly`, `InvalidEndpointIsRejectedAndCounted`, `TypedEndpointReachesTheLibraryAsAUdpUri` |
@@ -258,7 +265,7 @@ the mode is part of the catalog name, `types.hpp:86-98`).
 |---|---|---|
 | inactive | `libraryReady`, `enabled` false or `active` false | library created (`:392-445`, log `libnst <ver> ready for <proc>, inactive`); `Enabled` false; or no usable endpoint |
 | enabled, no endpoint | `enabled` true, `active` false | `Enabled` true with an empty, rejected or unusable endpoint (`:2474-2482`) |
-| active | `enabled && active && !suspended` | `workerApplyConfig` sets libnst `ACTIVE` true (`:2478-2482`); a manifest goes out at once when the endpoint changed or streaming was just enabled (`:2535-2538`) |
+| active | `enabled && active && !suspended` | `workerApplyConfig` sets libnst `ACTIVE` true (`:2478-2482`); a manifest round starts at once when the endpoint changed, streaming was just enabled or the library became active again (end of `workerApplyConfig`) |
 | suspended | `suspended` true | the 10th consecutive add/dispatch failure (`failure :2940-2954`); recovery timer armed |
 | back to active | `suspended` false | `workerRecover` → `rearm` (`:2338-2356`, `:2547-2561`); or a configuration change while enabled (`:2531-2534`); disable cancels the timer (`:2527-2530`) |
 
@@ -301,7 +308,7 @@ probe batch is open at a time until a Dispatch succeeds (`workerDrain
 | knob request while a request is in flight | refused with wire status `FAILED`, counted `knobs.refused_busy`, one warning line per refusal | | `nst_knobs.cpp:397-407` |
 | the setter does not call `done()` in time | the controller gets `FAILED` (Timeout maps to FAILED, `toActuationStatus :143`), counted `knobs.timeouts`; the knob stays busy until the real `done()` | `kApplyTimeout` 10 s (`tal_nst.hpp:799`) | `nst_knobs.cpp:470-482`, test `TimeoutKeepsKnobBusyUntilDone` |
 | the setter throws, or the post to the producer's loop throws | the request fails and the knob is freed | | `nst_knobs.cpp:446-468` |
-| a manifest send fails | counted `Manifest`; the next trigger sends again | | `workerManifestNow :2563-2588` |
+| a manifest part fails (the library throws) | counted `Manifest`, never a suspension; the round goes on with the next part and is not counted in `nst.manifests`; the next round (a change, or the periodic one) sends everything again | | `workerManifestStep` |
 | the read-out subscriber's `post` throws | counted `readout_post_failed`, one warning line per publish; the device is reported again at the next change; streaming unaffected | | `publishReadouts` |
 | catalog file missing | module inactive, every registration `unmapped`, daemon unaffected | | `:387-391`, `:1709` |
 | worker thread cannot be created | `namespaceInit` returns false, state back to `Unloaded`, log `worker not started` | | `:454-462` |
@@ -512,18 +519,52 @@ back to empty. The detail survives a device rebuild (a device removed and
 added again announces its full detail at once; `detailCache_` is kept at
 removal `:2000-2003`).
 
-**Manifest timing.** Three things send the manifest:
+**Manifest timing.** The module sends the manifest itself, in rounds;
+libnst's own periodic send is off (`MANIFEST_AUTO_SEND` false, set at each
+endpoint change in `workerApplyConfig`). The library's whole-manifest send
+(`Nst::DispatchManifest`, also what its timer calls) builds and sends every
+entry in one call under the library's state lock, and no value can be added
+or dispatched meanwhile: about 4 s at about 3000 sensors. The module never
+calls it.
 
-- the module, on a change, after a 1 s settle (`kManifestDebounce`
-  `tal_nst.hpp:284`): a sensor registered (`:1894`), a sensor removed
-  (`:1969`), a device removed (`:2004`), a detail change (`:2095`). The
-  timer is one-shot and is not re-armed while pending, so a burst of
-  changes gives one manifest (`Worker::armManifest :171-177`);
-- the module, at once, when the endpoint changed or streaming was just
-  enabled (`:2535-2538`), and at the end of a recovery (`:2353`);
-- libnst itself, every 300 s (`MANIFEST_AUTO_SEND` true and
-  `MANIFEST_INTERVAL_MS` = `kManifestInterval` 300000 ms, set at each
-  endpoint change `:2463-2466`, `tal_nst.hpp:281-283`).
+A round announces every sensor of every device once
+(`startManifestRound`, `workerManifestStep`):
+
+- a part is one `Device::DispatchSensorManifest` call: at most
+  `kManifestChunkSensors` (128) entries of one device, in ascending sensor
+  id; the library splits it into packets of `kPacketSize`;
+- one timer tick sends at most 128 entries in all (the rest of one device
+  and the start of the next may share a tick), and ticks are `kManifestGap`
+  (20 ms) apart, so values go out between the parts. A round of 3000
+  sensors takes about half a second;
+- the round keeps no device handle and no sensor id between ticks: each
+  tick looks the device up by identity and reads its sensor ids as they
+  are then (`DeviceEntry::manifestSensors`, kept in step with `AddSensor`
+  and `RemoveSensor`). A device removed during the round is passed over,
+  a sensor removed is not named.
+
+A round starts:
+
+- at once, from the first device, when the endpoint changed, streaming was
+  just enabled or the library became active again, and at the end of a
+  recovery (`workerManifestNow`); a round in progress is replaced;
+- on a change, after a 1 s settle (`kManifestDebounce`): a sensor
+  registered (armed as soon as `AddSensor` took it, so also when the
+  reading is not handed back), a sensor removed, a device removed, a
+  detail change. The
+  debounce timer is one-shot and is not re-armed while pending, so a burst
+  of changes gives one round (`Worker::armManifest`,
+  `workerManifestChanged`). When the debounce ends while a round is in
+  progress, that round is not restarted (a steady flow of changes would
+  keep it from ever completing); it runs to its end and one full round
+  follows it one tick later;
+- `kManifestInterval` (300 s) after the last round ended: the periodic
+  repeat. It publishes no read-out (nothing changed).
+
+A switch-off or an endpoint cleared stops the round and disarms its timer;
+nothing is armed while the library is inactive. A part the library refuses
+is counted (`Manifest`) and skipped, the rest of the round still goes out.
+`nst.manifests` counts completed rounds.
 
 The manifest goes out with whatever detail is known then: URN, type, `id`
 (the described value, else the identity text), `model_name` (the described
@@ -534,7 +575,8 @@ corrected manifest when they do (on VR: the CPU, whose Model and serial the
 device reports some seconds after the producer starts). Holding the
 announcement until the device is described is not implemented and not
 needed for VR. While the library is inactive a manifest is not sent
-(`:2568-2571`); the read-out is published regardless (`:2567`).
+(`startManifestRound`); the read-out is published regardless
+(`workerManifestNow`, `workerManifestChanged`).
 
 ### The module's own D-Bus activity
 
@@ -831,8 +873,10 @@ All in `lib/include/tal_nst.hpp`; none is configurable at run time.
 | constant | value | where it acts |
 |---|---|---|
 | `kPacketSize` | 1180 bytes (`:278`) | libnst `TRANSPORT_PACKET_SIZE`, set at each endpoint change (`:2461-2462`); the manifest must fit in it (`:266-277`, a known gap) |
-| `kManifestInterval` | 300 000 ms (`:283`) | libnst `MANIFEST_INTERVAL_MS` with `MANIFEST_AUTO_SEND` (`:2463-2466`) |
-| `kManifestDebounce` | 1000 ms (`:284`) | the settle before a module-triggered manifest (`armManifest`) |
+| `kManifestInterval` | 300 000 ms | the module's periodic manifest round, counted from the end of the last round (`workerManifestStep`); libnst `MANIFEST_AUTO_SEND` is false and `MANIFEST_INTERVAL_MS` is not set |
+| `kManifestDebounce` | 1000 ms | the settle before the manifest round of a change (`armManifest`) |
+| `kManifestChunkSensors` | 128 entries | the most one manifest part names and the most one timer tick sends (`workerManifestStep`) |
+| `kManifestGap` | 20 ms | between two ticks of a manifest round (`workerManifestStep`) |
 | `kDispatchFallback` | 200 ms (`:285`) | values added without a batch end are dispatched after this delay (`:1921`, `:2162`) |
 | `kMaxConsecutiveFailures` | 10 (`:286`) | failures before a suspension (`:2940`) |
 | `kRecoveryInitial`, `kRecoveryMax` | 5000 ms, 300 000 ms (`:287-288`) | recovery timer, doubling (`:2954`, `:2291`) |

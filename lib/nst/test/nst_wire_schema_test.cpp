@@ -5,7 +5,8 @@
 //
 // The real library is driven through its producer API exactly as the module
 // drives it (AddDevice, AddSensor, AcquireReading, AddValue, Dispatch,
-// DispatchManifest), with a UDP socket on 127.0.0.1 as the endpoint. The
+// Device::DispatchSensorManifest: the manifest goes out in per-device
+// parts), with a UDP socket on 127.0.0.1 as the endpoint. The
 // datagrams are then walked by an independent FlatBuffers reader written here
 // (hand-written slot numbers, union tags and widths; zapp_generated.h is NOT
 // used, it would move with the library) and compared with the layout recorded
@@ -126,6 +127,25 @@ template <class P = ::nst::Nst::Precision>
 constexpr std::optional<P> precisionUint64(long)
 {
     return std::nullopt;
+}
+
+// How long a test listens for a datagram that must NOT come (loopback
+// delivery is immediate; this only bounds the wait).
+constexpr std::chrono::milliseconds kNoFurtherDatagramWait{50};
+
+// Device::DispatchSensorManifest, the call the module sends the manifest
+// with (one part of one device): false when the library lacks it.
+template <class D = ::nst::Device>
+static auto dispatchSensors(D& device, const int32_t* ids, size_t count, int)
+    -> decltype(device.DispatchSensorManifest(ids, count), bool{})
+{
+    device.DispatchSensorManifest(ids, count);
+    return true;
+}
+template <class D = ::nst::Device>
+static bool dispatchSensors(D&, const int32_t*, size_t, long)
+{
+    return false;
 }
 
 // Reading::AddValue with a type the previous pin's variant may not hold.
@@ -602,6 +622,18 @@ class Producer
         return *device_;
     }
 
+    // The manifest entries of `ids` as the module sends them: one part of
+    // this device. False (and a failed test) when the library cannot.
+    bool sendManifest(const std::vector<int32_t>& ids)
+    {
+        if (!dispatchSensors(*device_, ids.data(), ids.size(), 0))
+        {
+            ADD_FAILURE() << changed("Device::DispatchSensorManifest is gone");
+            return false;
+        }
+        return true;
+    }
+
     // One datagram, or empty after the timeout.
     std::vector<uint8_t> receive(
         std::chrono::milliseconds timeout = std::chrono::milliseconds(2000))
@@ -868,7 +900,7 @@ TEST(NstWireSchema, ContainerAndPayloadHeaders)
     ASSERT_NE(r, nullptr);
     r->AddValue(42.5f);
 
-    p.lib().DispatchManifest();
+    ASSERT_TRUE(p.sendManifest({1}));
     const auto manifest = p.receive();
     ASSERT_FALSE(manifest.empty()) << changed("no manifest datagram");
     EXPECT_GE(manifest.size(), kContainerHeaderSize + kPayloadHeaderSize);
@@ -919,7 +951,7 @@ TEST(NstWireSchema, ManifestSensorLayout)
     p.addSensor(4, ::nst::PLDMSensorUnits::Watts);
     p.addSensor(7, ::nst::PLDMSensorUnits::Joules);
     p.addSensor(-1, ::nst::PLDMSensorUnits::OEMUnit);
-    p.lib().DispatchManifest();
+    ASSERT_TRUE(p.sendManifest({1, 4, 7, -1}));
     const auto mp = onePayload(p.receive(), kIanaOcp, kTypeSensorManifest,
                                "manifest");
     ASSERT_TRUE(mp.has_value());
@@ -992,6 +1024,46 @@ TEST(NstWireSchema, ManifestSensorLayout)
         EXPECT_FALSE(s.has(golden::kSensorRedfish))
             << changed("Sensor.redfish_metadata written although absent");
     }
+}
+
+// The module sends the manifest in parts of one device; a listener must
+// read a part exactly as it reads the whole manifest. One part naming
+// every sensor of the device carries the same payload bytes as the
+// library's own whole-manifest send, and a part naming some of them
+// carries those entries only.
+TEST(NstWireSchema, ManifestPartEqualsTheWholeManifest)
+{
+    Producer p;
+    p.addSensor(1, ::nst::PLDMSensorUnits::DegreesC);
+    p.addSensor(4, ::nst::PLDMSensorUnits::Watts);
+    p.addSensor(7, ::nst::PLDMSensorUnits::Joules);
+    p.lib().DispatchManifest();
+    const auto whole = onePayload(p.receive(), kIanaOcp, kTypeSensorManifest,
+                                  "whole manifest");
+    ASSERT_TRUE(whole.has_value());
+    ASSERT_TRUE(p.sendManifest({1, 4, 7}));
+    const auto part = onePayload(p.receive(), kIanaOcp, kTypeSensorManifest,
+                                 "manifest part");
+    ASSERT_TRUE(part.has_value());
+    EXPECT_EQ(part->bytes, whole->bytes)
+        << changed("a per-device manifest part differs from the whole "
+                   "manifest of the same sensors");
+
+    ASSERT_TRUE(p.sendManifest({4, 7}));
+    const auto some = onePayload(p.receive(), kIanaOcp, kTypeSensorManifest,
+                                 "manifest part of two sensors");
+    ASSERT_TRUE(some.has_value());
+    const Buf b = some->buf();
+    const auto sensors = vector(root(b), golden::kManifestSensors);
+    ASSERT_TRUE(sensors.has_value())
+        << changed("SensorManifest.sensors is not slot 0");
+    ASSERT_EQ(sensors->len, 2u) << changed("manifest part entry count");
+    EXPECT_EQ(sensors->tableAt(0).scalar<int32_t>(golden::kSensorId), 4)
+        << changed("manifest part entry order");
+    EXPECT_EQ(sensors->tableAt(1).scalar<int32_t>(golden::kSensorId), 7)
+        << changed("manifest part entry order");
+    // Nothing else follows: one part, one datagram at this size.
+    EXPECT_TRUE(p.receive(kNoFurtherDatagramWait).empty());
 }
 
 // One reading per precision; the union tag and the value's width and

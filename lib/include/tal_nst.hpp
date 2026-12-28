@@ -102,7 +102,8 @@ inline constexpr uint32_t kLocatorIndexOmitted = 0xFFFFFFFFu;
  *    D-Bus or a file.
  *  - the module's worker thread owns the libnst instance and every call on
  *    it (AddDevice, AddSensor, AcquireReading, AddValue, Dispatch,
- *    DispatchManifest, SetConfig), the settings watch (the Telemetry.Nst
+ *    DispatchSensorManifest, SetConfig), the settings watch (the
+ *    Telemetry.Nst
  *    telemetry and actuation objects, or the deprecated single object,
  *    through a nst_settings::Source, the module's own bus connection in
  *    production) and the timers. A blocking send therefore never stalls a
@@ -117,10 +118,11 @@ inline constexpr uint32_t kLocatorIndexOmitted = 0xFFFFFFFFu;
  * reset is retried on the recovery timer without waiting for a suspension;
  * ten consecutive add/dispatch failures suspend streaming and arm the
  * one-shot recovery timer (5 s, doubling to 5 min) that re-arms the module
- * and sends the manifest again; buffered values are flushed before a disable
- * or endpoint change, and a flush that fails resets the readings, so nothing
- * stale is sent later; a missing catalog or an unreachable settings
- * service leaves the module inert, never the daemon.
+ * and sends the manifest again; a manifest part the library refuses is
+ * counted and skipped, the rest of the round still goes out; buffered values
+ * are flushed before a disable or endpoint change, and a flush that fails
+ * resets the readings, so nothing stale is sent later; a missing catalog or an
+ * unreachable settings service leaves the module inert, never the daemon.
  */
 class NstModule : public TelemetryHandler
 {
@@ -215,6 +217,9 @@ class NstModule : public TelemetryHandler
         uint64_t valuesDropped = 0;   // added, then discarded by a reset
         uint64_t dispatches = 0;
         uint64_t recoveries = 0;      // re-armed by the recovery timer
+        // manifest rounds completed: every part of one round handed to the
+        // library without an exception (a round stopped by a switch-off or
+        // replaced by a fresh one is not counted)
         uint64_t manifests = 0;
         uint64_t unregistered = 0;
         uint64_t devices = 0;
@@ -307,10 +312,29 @@ class NstModule : public TelemetryHandler
     static constexpr uint64_t kPacketSize = 1180;
     static constexpr uint64_t kWireMaxPacketSize = 65507; // spec 9.1
     static_assert(kPacketSize <= kWireMaxPacketSize);
-    // 5 min: spec 18.7.1 recommends 5 to 60 min; proven at 30 s on 2 Nov.
-    // api: ::nst::ConfigKey::MANIFEST_INTERVAL_MS takes ConfigValue uint64_t
+    /** Manifest timing. The module sends the sensor manifest itself, in
+     *  rounds; the library's own whole-manifest timer stays off (api:
+     *  ::nst::ConfigKey::MANIFEST_AUTO_SEND false), because one send of the
+     *  whole manifest holds the library's state lock for its full length
+     *  (seconds at a few thousand sensors) and values stop for that long.
+     *
+     *  A round announces every sensor of every device once, in parts: one
+     *  part is at most kManifestChunkSensors entries of one device (api:
+     *  ::nst::Device::DispatchSensorManifest), one timer tick sends at most
+     *  kManifestChunkSensors entries in all, and ticks are kManifestGap
+     *  apart, so values go out between the parts. 128 entries are about a
+     *  dozen packets of kPacketSize; at 20 ms a round of 3000 sensors takes
+     *  about half a second.
+     *
+     *  Rounds: at once when streaming starts or the endpoint changes and
+     *  after a recovery; kManifestDebounce after a change (sensor or device
+     *  added or removed, detail changed; a burst of changes gives one
+     *  round); and kManifestInterval after the last round ended (5 min:
+     *  spec 18.7.1 recommends 5 to 60 min; proven at 30 s on 2 Nov). */
     static constexpr std::chrono::milliseconds kManifestInterval{300000};
     static constexpr std::chrono::milliseconds kManifestDebounce{1000};
+    static constexpr size_t kManifestChunkSensors = 128;
+    static constexpr std::chrono::milliseconds kManifestGap{20};
     static constexpr std::chrono::milliseconds kDispatchFallback{200};
     static constexpr size_t kMaxConsecutiveFailures = 10;
     static constexpr std::chrono::milliseconds kRecoveryInitial{5000};
@@ -513,6 +537,14 @@ class NstModule : public TelemetryHandler
     /** Run the recovery timer handler now (on the worker) instead of waiting
      *  for its delay. */
     void runRecoveryNowForTest();
+    /** Run the manifest round timer handler now (on the worker) if that
+     *  timer is armed, instead of waiting for its delay: the next part of
+     *  a round in progress, or the next round (the periodic repeat).
+     *  Nothing when the timer is not armed. */
+    void runManifestRoundTimerNowForTest();
+    /** The same for the manifest change debounce: handle a pending change
+     *  now. Nothing when no change is pending. */
+    void runManifestDebounceNowForTest();
     /** Run `job` on the worker thread (after the jobs already queued). */
     void postForTest(std::function<void()> job);
     /** Log sink the module's log helper (logLine) calls instead of lg2
@@ -549,6 +581,12 @@ class NstModule : public TelemetryHandler
         // device (worker-owned); the device is removed when both are empty
         size_t boundSensors = 0;
         std::set<Key> knobKeys;
+        // The sensor ids in the library's manifest of this device, sorted:
+        // what a manifest round announces (worker-owned). api:
+        // ::nst::Device::DispatchSensorManifest(const int32_t*, size_t)
+        // takes a contiguous run of them; wire: zapp.fbs Sensor.sensor_id
+        // int32
+        std::vector<int32_t> manifestSensors;
         // api: ::nst::Nst::AddDevice device_id uint64_t (62-bit compact);
         // wire: zapp.fbs DeviceURN.device_id uint64 (pin 5d3df0df)
         uint64_t deviceId = 0;
@@ -789,7 +827,37 @@ class NstModule : public TelemetryHandler
     void workerDispatch() noexcept;
     void workerApplyConfig(bool enabled, std::string endpoint,
                            std::string actuationEndpoint) noexcept;
+    /** Worker thread: publish the read-out and start a fresh manifest
+     *  round, replacing one in progress (streaming started, the endpoint
+     *  changed, recovery: the listener must get every entry again). */
     void workerManifestNow() noexcept;
+    /** Worker thread, debounce timer: the manifest changed. Publishes the
+     *  read-out; starts a round, or, while one is in progress, asks for a
+     *  full round after it (the round in progress is not restarted, so a
+     *  steady flow of changes cannot keep it from completing). */
+    void workerManifestChanged() noexcept;
+    /** Worker thread, round timer: the next part of the round in progress,
+     *  otherwise a new round (the periodic repeat or the round asked for
+     *  by a change; neither publishes the read-out, nothing changed since
+     *  the debounce handler did). */
+    void workerManifestRoundTimer() noexcept;
+    /** Worker thread: begin a round from the first device and send its
+     *  first part at once. Nothing while the library is inactive. */
+    void startManifestRound() noexcept;
+    /** Worker thread: send the next part(s) of the round, at most
+     *  kManifestChunkSensors entries in all, from the devices and sensor
+     *  ids as they are NOW (devices_; no device pointer or id is kept
+     *  between ticks, so a device removed meanwhile is skipped). A part
+     *  the library refuses is counted (Fail::Manifest) and the round goes
+     *  on with the next one. Runs only while the library is active
+     *  (workerApplyConfig stops the round when it turns it inactive). Arms
+     *  the round timer: kManifestGap while
+     *  parts remain, else kManifestInterval (kManifestGap when a change
+     *  asked for another round). */
+    void workerManifestStep() noexcept;
+    /** Worker thread: forget the round in progress and disarm its timer
+     *  (the library went inactive, or a fresh round replaces it). */
+    void stopManifestRound() noexcept;
     void workerSettingsRead() noexcept;
     /** Worker thread, after publishState(): derive the participant read-out
      *  from the worker's flags (library, settings read, enabled, settings
@@ -960,6 +1028,18 @@ class NstModule : public TelemetryHandler
     // describeDevice calls made before namespaceInit created the worker;
     // posted to it right after start (mutex_).
     std::vector<std::pair<std::string, DescribedDetail>> pendingDescribes_;
+    // Manifest round (see kManifestChunkSensors): the identities of the
+    // devices of the round in devices_ order, the one being announced and
+    // how far into it the round is. Identities, not Device pointers: each
+    // tick looks the device up again.
+    std::vector<std::string> manifestRound_;
+    size_t manifestRoundNext_ = 0;
+    // api: the last sensor id sent of device manifestRound_[manifestRoundNext_]
+    // (::nst::Device::DispatchSensorManifest int32_t); empty = none yet
+    std::optional<int32_t> manifestRoundAfter_;
+    bool manifestRoundRunning_ = false;
+    bool manifestRoundFailed_ = false; // a part of this round was refused
+    bool manifestRoundAgain_ = false;  // a change asked for a round after it
     bool enabled_ = false;
     bool active_ = false;
     bool suspended_ = false;

@@ -56,6 +56,45 @@ def wire_status(status):
     return 'active' if status == 'active' else 'retired'
 
 
+LONG_DESCRIPTION = 'non_spec_long_description'
+REDFISH_LOCATION = re.compile(r'/redfish/v1/[^#\s]+#(/[^/\s]+)+')
+
+
+def long_description_error(row):
+    """Check the documentation-only long description of a sensor or knob row; None when it is well formed.
+
+    `non_spec_long_description` is not a field of the NST specification, hence the name. It says where Redfish
+    publishes the same value, as one string: the resource path under /redfish/v1/ ({n} stands for the device
+    instance), '#', and the JSON pointer of the property inside that resource. A value with several Redfish
+    locations gives a list of such strings; a value Redfish does not show gives "none". It is for people: nothing
+    here copies it into the generated files (build_catalogue.py checks that).
+
+    >>> long_description_error({'non_spec_long_description': '/redfish/v1/Chassis/X_{n}/Sensors/Y_{n}#/Reading'})
+    >>> long_description_error({'non_spec_long_description': '/redfish/v1/A/B#/Oem/Nvidia/C/SetPoint'})
+    >>> long_description_error({'non_spec_long_description': 'none'})
+    >>> long_description_error({'non_spec_long_description': ['/redfish/v1/A#/P', '/redfish/v1/B#/Q']})
+    >>> long_description_error({})
+    'non_spec_long_description is missing (a Redfish location, or "none")'
+    >>> long_description_error({'non_spec_long_description': '/redfish/v1/A'})
+    "non_spec_long_description '/redfish/v1/A' is not /redfish/v1/<resource>#/<property>"
+    >>> long_description_error({'non_spec_long_description': 'Chassis/A#/Reading'})
+    "non_spec_long_description 'Chassis/A#/Reading' is not /redfish/v1/<resource>#/<property>"
+    >>> long_description_error({'non_spec_long_description': []})
+    'non_spec_long_description is an empty list'
+    """
+    text = row.get(LONG_DESCRIPTION)
+    if text is None:
+        return f'{LONG_DESCRIPTION} is missing (a Redfish location, or "none")'
+    if text == 'none':
+        return None
+    if isinstance(text, list) and not text:
+        return f'{LONG_DESCRIPTION} is an empty list'
+    for t in text if isinstance(text, list) else [text]:
+        if not isinstance(t, str) or not REDFISH_LOCATION.fullmatch(t):
+            return f'{LONG_DESCRIPTION} {t!r} is not /redfish/v1/<resource>#/<property>'
+    return None
+
+
 def period_ms(text):
     m = re.fullmatch(r'\s*(\d+)\s*(ms|s|m)\s*', text or '')
     if not m:
@@ -100,6 +139,9 @@ def main():
             if s['name'] in seen:
                 errors.append(f"{name}: duplicate sensor name {s['name']}"); continue
             seen.add(s['name'])
+            rf = long_description_error(s)
+            if rf:
+                errors.append(f"{name}/{s['name']}: {rf}"); continue
             rec = L['sensors'].get(s['name'])
             if rec is None:
                 if frozen:
@@ -125,6 +167,9 @@ def main():
             if not NAME.match(k['name']) or k['name'] in kseen:
                 errors.append(f"{name}: knob name {k['name']!r} invalid or duplicate"); continue
             kseen.add(k['name'])
+            rf = long_description_error(k)
+            if rf:
+                errors.append(f"{name}/{k['name']}: {rf}"); continue
             if k['type'] not in KNOB_TYPES:
                 errors.append(f"{name}/{k['name']}: knob type {k['type']!r} not in spec 1.5 KnobType {KNOB_TYPES}"); continue
             knobs.append({'name': k['name'], 'type': k['type'], 'announce': bool(k.get('announce', False)), 'description': k.get('description', '')})

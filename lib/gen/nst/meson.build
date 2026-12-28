@@ -25,6 +25,8 @@ catalogue_tools = files(
     catalogue_root / 'tools/spec_check.py',
     catalogue_root / 'tools/gen_definitions.py',
     catalogue_root / 'tools/emit_static_manifest.py',
+    catalogue_root / 'tools/redfish_map.py',
+    catalogue_root / 'REDFISH.md',
     catalogue_root / 'tools/libzapp/zapp-manifest.schema.json',
 )
 

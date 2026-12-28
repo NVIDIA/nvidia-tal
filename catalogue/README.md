@@ -36,6 +36,18 @@ wire unit, factor); the module multiplies a value that rides on a record of a li
 that wire unit. A catalog row does not name its D-Bus property: the record does. Nothing of this is in the schema
 database or on the wire.
 
+**Where Redfish publishes the same value.** Every sensor row and every knob row also carries
+`non_spec_long_description`. The name says what it is: a field of this catalog, not of the NST specification. Its
+value is the Redfish location of the same value as one string, `<resource>#<property>`: the resource path under
+`/redfish/v1/` (`{n}` for the device instance), then the JSON pointer of the property in that resource, for example
+`/redfish/v1/Chassis/HGX_GPU_{n}/Sensors/HGX_GPU_{n}_TEMP_0#/Reading`. A value with several Redfish locations gives
+a list of such strings; a value Redfish does not show gives `"none"`. The merge refuses a row without it. It is
+documentation for people who compare an NST value with Redfish, and for the scale-out, where each new row has to
+say which Redfish value it corresponds to. It is not handed to libnst and not installed: the merge does not copy
+it, and `tools/build_catalogue.py` fails when a generated file carries the field or names a Redfish path.
+`REDFISH.md` is the table generated from it (`python3 catalogue/tools/redfish_map.py catalogue/src
+catalogue/REDFISH.md`); the build checks that it is current.
+
 **A sensor type** (`src/sensor_types.json`): `{name, unit: {pldm: <DSP0251 code>}, type (value type), kind
 (reading | limit | margin | counter | state | set-point), description}`; only types a shipped schema uses, added when
 the first sensor of that type is added. Removed candidates are listed in COMMON_SENSOR_TYPES.md.
@@ -46,5 +58,6 @@ an existing name). The build runs the merge with the ledger frozen; a name witho
 ids on the wire are the offsets (schema roots at base 0; repeated child parts, if a schema ever gains them, get 256-id
 blocks through libnst Instances).
 
-**Schema ids.** `class_id` as is (decision 2026-11-02): gpu 1, cpu 2, processor_module 3, gpu_sma 4; a new kind of
+**Schema ids.** `class_id` as is (decision 2026-11-02): gpu 1, cpu 2, processor_module 3, gpu_sma 4, io_board_sma 5, bay_c_sma 6,
+network_adapter 7; a new kind of
 hardware with its own identity takes the next free number; a shipped id is never reused.

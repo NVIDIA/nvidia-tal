@@ -1,4 +1,13 @@
 {
+ "bay_c_sma": {
+  "_next": 2,
+  "sensors": {
+   "die_temperature": {
+    "offset": 1,
+    "type": "temperature"
+   }
+  }
+ },
  "cpu": {
   "_next": 17,
   "sensors": {
@@ -146,6 +155,24 @@
    },
    "hscc_temperature": {
     "offset": 2,
+    "type": "temperature"
+   }
+  }
+ },
+ "io_board_sma": {
+  "_next": 2,
+  "sensors": {
+   "die_temperature": {
+    "offset": 1,
+    "type": "temperature"
+   }
+  }
+ },
+ "network_adapter": {
+  "_next": 2,
+  "sensors": {
+   "temperature": {
+    "offset": 1,
     "type": "temperature"
    }
   }

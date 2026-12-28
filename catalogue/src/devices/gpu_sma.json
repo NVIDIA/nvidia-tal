@@ -8,55 +8,64 @@
    "name": "die_temperature",
    "type": "temperature",
    "period": "150ms",
-   "description": "Temperature, degrees C"
+   "description": "Temperature, degrees C",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_GPU_SMA_{n}/Sensors/HGX_GPU_SMA_{n}_Temp_0#/Reading"
   },
   {
    "name": "hscc_temperature",
    "type": "temperature",
    "period": "150ms",
-   "description": "HSCC temperature, degrees C (NSM_Temp sensor id 168)"
+   "description": "HSCC temperature, degrees C (NSM_Temp sensor id 168)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_HSCC_0_Temp_0#/Reading"
   },
   {
    "name": "hsc_temperature",
    "type": "temperature",
    "period": "150ms",
-   "description": "HSC temperature, degrees C (NSM_Temp sensor id 192)"
+   "description": "HSC temperature, degrees C (NSM_Temp sensor id 192)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_HSC_0_Temp_0#/Reading"
   },
   {
    "name": "hsc_power",
    "type": "power",
    "period": "150ms",
-   "description": "HSC power, watts (NSM_Power sensor id 128)"
+   "description": "HSC power, watts (NSM_Power sensor id 128)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_HSC_0_Power_0#/Reading"
   },
   {
    "name": "hscc_power",
    "type": "power",
    "period": "150ms",
-   "description": "HSCC power, watts (NSM_Power sensor id 192)"
+   "description": "HSCC power, watts (NSM_Power sensor id 192)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_HSCC_0_Power_0#/Reading"
   },
   {
    "name": "hsc_output_voltage",
    "type": "voltage",
    "period": "30s",
-   "description": "HSC output voltage, volts (NSM_Voltage sensor id 128); read in the round-robin group of nsmd"
+   "description": "HSC output voltage, volts (NSM_Voltage sensor id 128); read in the round-robin group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_HSC_0_OutputVoltage_0#/Reading"
   },
   {
    "name": "hsc_input_voltage",
    "type": "voltage",
    "period": "30s",
-   "description": "HSC input voltage, volts (NSM_Voltage sensor id 192); read in the round-robin group of nsmd"
+   "description": "HSC input voltage, volts (NSM_Voltage sensor id 192); read in the round-robin group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_HSC_0_InputVoltage_0#/Reading"
   },
   {
    "name": "hscc_output_voltage",
    "type": "voltage",
    "period": "30s",
-   "description": "HSCC output voltage, volts (NSM_Voltage sensor id 208); read in the round-robin group of nsmd"
+   "description": "HSCC output voltage, volts (NSM_Voltage sensor id 208); read in the round-robin group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_HSCC_0_OutputVoltage_0#/Reading"
   },
   {
    "name": "hscc_input_voltage",
    "type": "voltage",
    "period": "30s",
-   "description": "HSCC input voltage, volts (NSM_Voltage sensor id 224); read in the round-robin group of nsmd"
+   "description": "HSCC input voltage, volts (NSM_Voltage sensor id 224); read in the round-robin group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/HGX_ProcessorModule_{n}_HSCC_0_InputVoltage_0#/Reading"
   }
  ]
 }

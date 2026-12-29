@@ -799,7 +799,8 @@ bool NstModule::mapTelemetryLocked(const Key& key, const SensorMeta& meta,
         reg->unit = sensor->unit;
         reg->precision = sensor->precision;
         // The record's D-Bus property may be in a unit the wire does not
-        // have (megahertz; tal::nst::dbus_units, from common/dbus_units.json).
+        // have (megahertz, nanoseconds; tal::nst::dbus_units, from
+        // common/dbus_units.json).
         // When that unit converts to the unit of the row, every value of
         // this key is multiplied on its way to the library; when it does
         // not, the value is streamed as it is and that is said once.

@@ -72,7 +72,8 @@ struct SchemaInfo
 
 /** The unit of a D-Bus property that is not a unit of the wire, as the
  *  generated header tabulates it (tal::nst::dbus_units, from
- *  common/dbus_units.json): megahertz, where the wire has hertz. The module
+ *  common/dbus_units.json): megahertz, where the wire has hertz, and
+ *  nanoseconds, where the wire has seconds. The module
  *  multiplies a value by `scale` when the record it rides on is this
  *  property and the catalog row of the value is in `pldmUnit`. Nothing of
  *  this is sent. */

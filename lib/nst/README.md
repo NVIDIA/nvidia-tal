@@ -652,9 +652,11 @@ std::string_view identity = {};              // device identity; empty: not disc
 A producer hands a value over once, on the record every module gets, in
 the unit of its D-Bus property. Where that unit is not the unit of the
 catalog row (a GPU clock frequency is megahertz on D-Bus and hertz in the
-catalog), the property is listed in `common/dbus_units.json` and the
-module converts the value for the stream (below); the producer makes no
-second record and no conversion of its own.
+catalog; an accumulated utilization duration is nanoseconds on D-Bus and
+seconds in the catalog), the property is listed in
+`common/dbus_units.json` and the module converts the value for the stream
+(below); the producer makes no second record and no conversion of its
+own.
 
 `identity` is the device identity text ("Device identity" above), as the
 producer stores it. A record with a definition but an empty identity is

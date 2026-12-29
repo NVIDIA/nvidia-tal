@@ -45,7 +45,7 @@ PLDM_NUMBER = {'None': 0, 'Unspecified': 1, 'DegreesC': 2, 'DegreesF': 3, 'Kelvi
                'OEMUnit': 255}
 KNOB_ENUM = {'CPUPower': 'KnobType::CPUPower', 'GPUPower': 'KnobType::GPUPower'}  # library pin: types 1 and 2 only
 # A D-Bus property unit that is not a wire unit: the wire unit (PLDM name) it converts to, and the factor.
-CONVERSIONS = {'megahertz': ('Hertz', 1e6), 'kilohertz': ('Hertz', 1e3)}
+CONVERSIONS = {'megahertz': ('Hertz', 1e6), 'kilohertz': ('Hertz', 1e3), 'nanoseconds': ('Seconds', 1e-9)}
 DBUS_UNITS = pathlib.Path(__file__).resolve().parents[2] / 'common' / 'dbus_units.json'
 
 
@@ -117,10 +117,12 @@ def dbus_unit_rows(entries):
 
     >>> dbus_unit_rows([{'interface': 'a.B', 'property': 'SpeedMhz', 'unit': 'megahertz', 'stated_in': 'x'}])
     [('a.B', 'SpeedMhz', 'megahertz', 20, 1000000.0)]
+    >>> dbus_unit_rows([{'interface': 'a.B', 'property': 'Uptime', 'unit': 'nanoseconds', 'stated_in': 'x'}])
+    [('a.B', 'Uptime', 'nanoseconds', 21, 1e-09)]
     >>> dbus_unit_rows([{'interface': 'a.B', 'property': 'P', 'unit': 'furlongs'}])
     Traceback (most recent call last):
     ...
-    ValueError: common/dbus_units.json: a.B P: unit 'furlongs' is not one of megahertz, kilohertz
+    ValueError: common/dbus_units.json: a.B P: unit 'furlongs' is not one of megahertz, kilohertz, nanoseconds
     >>> dbus_unit_rows([{'interface': 'a.B', 'property': 'P', 'unit': 'megahertz'}] * 2)
     Traceback (most recent call last):
     ...

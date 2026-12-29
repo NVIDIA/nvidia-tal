@@ -66,8 +66,16 @@
   }
  },
  "gpu": {
-  "_next": 16,
+  "_next": 57,
   "sensors": {
+   "accumulated_gpu_context_util_duration": {
+    "offset": 55,
+    "type": "duration"
+   },
+   "accumulated_sm_util_duration": {
+    "offset": 56,
+    "type": "duration"
+   },
    "base_power_limit_enforced": {
     "offset": 8,
     "type": "power_limit"
@@ -75,6 +83,34 @@
    "base_power_limit_requested_oneshot": {
     "offset": 10,
     "type": "power_limit"
+   },
+   "cc_dev_mode_enabled": {
+    "offset": 42,
+    "type": "boolean"
+   },
+   "cc_dev_mode_pending": {
+    "offset": 43,
+    "type": "boolean"
+   },
+   "cc_mode_enabled": {
+    "offset": 40,
+    "type": "boolean"
+   },
+   "cc_mode_pending": {
+    "offset": 41,
+    "type": "boolean"
+   },
+   "clock_speed_locked": {
+    "offset": 44,
+    "type": "boolean"
+   },
+   "dram_ecc_correctable_count": {
+    "offset": 51,
+    "type": "count"
+   },
+   "dram_ecc_uncorrectable_count": {
+    "offset": 52,
+    "type": "count"
    },
    "dram_operating_speed": {
     "offset": 15,
@@ -84,17 +120,101 @@
     "offset": 5,
     "type": "power"
    },
+   "dram_row_remap_correctable_count": {
+    "offset": 49,
+    "type": "count"
+   },
+   "dram_row_remap_uncorrectable_count": {
+    "offset": 50,
+    "type": "count"
+   },
+   "driver_functional": {
+    "offset": 48,
+    "type": "boolean"
+   },
+   "ecc_mode_enabled": {
+    "offset": 35,
+    "type": "boolean"
+   },
+   "ecc_mode_pending": {
+    "offset": 36,
+    "type": "boolean"
+   },
+   "egm_mode_enabled": {
+    "offset": 38,
+    "type": "boolean"
+   },
+   "egm_mode_pending": {
+    "offset": 39,
+    "type": "boolean"
+   },
    "energy": {
     "offset": 7,
     "type": "energy"
+   },
+   "memory_capacity_used": {
+    "offset": 17,
+    "type": "ratio"
+   },
+   "mig_mode_enabled": {
+    "offset": 34,
+    "type": "boolean"
    },
    "operating_speed": {
     "offset": 14,
     "type": "frequency"
    },
+   "pcie_lanes_in_use": {
+    "offset": 32,
+    "type": "lanes"
+   },
+   "pcie_max_lanes": {
+    "offset": 33,
+    "type": "lanes"
+   },
+   "pcie_rx_bytes": {
+    "offset": 30,
+    "type": "bytes"
+   },
+   "pcie_tx_bytes": {
+    "offset": 31,
+    "type": "bytes"
+   },
    "power": {
     "offset": 4,
     "type": "power"
+   },
+   "power_cap_enforced": {
+    "offset": 18,
+    "type": "power_limit"
+   },
+   "power_cap_requested_oneshot": {
+    "offset": 20,
+    "type": "power_limit"
+   },
+   "power_cap_requested_persistent": {
+    "offset": 19,
+    "type": "power_limit"
+   },
+   "ps_current_tmp_floor_percent": {
+    "offset": 22,
+    "type": "ratio"
+   },
+   "ps_delayed_supported": {
+    "offset": 47,
+    "type": "boolean"
+   },
+   "ps_enabled": {
+    "offset": 45,
+    "type": "boolean"
+   },
+   "ps_immediate_ramp_down_enabled": {
+    "offset": 46,
+    "type": "boolean"
+   },
+   "ps_lifetime_remaining": {
+    "offset": 21,
+    "type": "ratio"
    },
    "recommended_base_power": {
     "offset": 12,
@@ -104,6 +224,46 @@
     "offset": 11,
     "type": "power_limit"
    },
+   "reset_conventional_entry_count": {
+    "offset": 25,
+    "type": "count"
+   },
+   "reset_conventional_exit_count": {
+    "offset": 26,
+    "type": "count"
+   },
+   "reset_fundamental_entry_count": {
+    "offset": 27,
+    "type": "count"
+   },
+   "reset_fundamental_exit_count": {
+    "offset": 28,
+    "type": "count"
+   },
+   "reset_irot_exit_count": {
+    "offset": 29,
+    "type": "count"
+   },
+   "reset_pf_flr_entry_count": {
+    "offset": 23,
+    "type": "count"
+   },
+   "reset_pf_flr_exit_count": {
+    "offset": 24,
+    "type": "count"
+   },
+   "sram_ecc_correctable_count": {
+    "offset": 53,
+    "type": "count"
+   },
+   "sram_ecc_threshold_exceeded": {
+    "offset": 37,
+    "type": "boolean"
+   },
+   "sram_ecc_uncorrectable_count": {
+    "offset": 54,
+    "type": "count"
+   },
    "tavg": {
     "offset": 1,
     "type": "temperature"
@@ -111,6 +271,10 @@
    "tlimit": {
     "offset": 2,
     "type": "temperature_margin"
+   },
+   "utilization": {
+    "offset": 16,
+    "type": "ratio"
    },
    "voltage": {
     "offset": 13,

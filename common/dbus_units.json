@@ -12,6 +12,18 @@
    "property": "MemoryConfiguredSpeedInMhz",
    "unit": "megahertz",
    "stated_in": "phosphor-dbus-interfaces, xyz/openbmc_project/Inventory/Item/Dimm.interface.yaml: 'Configured clock speed to Memory, in megahertz.'"
+  },
+  {
+   "interface": "xyz.openbmc_project.State.ProcessorPerformance",
+   "property": "AccumulatedGPUContextUtilizationDuration",
+   "unit": "nanoseconds",
+   "stated_in": "phosphor-dbus-interfaces, xyz/openbmc_project/State/ProcessorPerformance.interface.yaml: 'Total duration of the accumulated GPU context utilization of the processor since reset in nano seconds.'"
+  },
+  {
+   "interface": "xyz.openbmc_project.State.ProcessorPerformance",
+   "property": "AccumulatedSMUtilizationDuration",
+   "unit": "nanoseconds",
+   "stated_in": "phosphor-dbus-interfaces, xyz/openbmc_project/State/ProcessorPerformance.interface.yaml: 'Total duration of the accumulated SM utilization of the processor since reset in nano seconds.'"
   }
  ]
 }

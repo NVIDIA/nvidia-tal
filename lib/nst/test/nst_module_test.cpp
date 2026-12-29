@@ -3515,17 +3515,28 @@ TEST_F(Feed, OtherPropertiesAndUnitsThatDoNotConvertAreStreamedAsTheyAre)
     EXPECT_DOUBLE_EQ(fake.values[2], 120.0);
 }
 
-// The generated unit table: the two properties of common/dbus_units.json,
-// megahertz, converting to hertz (DSP0251 unit 20) by a factor of a
-// million.
-TEST(NstModuleRegistration, GeneratedDbusUnitTableHasTheTwoClockProperties)
+// The generated unit table, in the order of common/dbus_units.json: the two
+// clock properties in megahertz, converting to hertz (DSP0251 unit 20) by a
+// factor of a million, and the two accumulated utilization durations in
+// nanoseconds, converting to seconds (unit 21) by a factor of a billionth.
+TEST(NstModuleRegistration, GeneratedDbusUnitTableHasTheListedProperties)
 {
-    ASSERT_EQ(tal::nst::dbus_units.size(), 2u);
-    for (const auto& unit : tal::nst::dbus_units)
+    ASSERT_EQ(tal::nst::dbus_units.size(), 4u);
+    for (size_t i = 0; i < 2; ++i)
     {
+        const auto& unit = tal::nst::dbus_units[i];
         EXPECT_EQ(std::string_view(unit.unit), "megahertz") << unit.property;
         EXPECT_EQ(unit.pldmUnit, 20) << unit.property;
         EXPECT_DOUBLE_EQ(unit.scale, 1e6) << unit.property;
+    }
+    for (size_t i = 2; i < 4; ++i)
+    {
+        const auto& unit = tal::nst::dbus_units[i];
+        EXPECT_EQ(std::string_view(unit.unit), "nanoseconds") << unit.property;
+        EXPECT_EQ(unit.pldmUnit, 21) << unit.property;
+        EXPECT_DOUBLE_EQ(unit.scale, 1e-9) << unit.property;
+        EXPECT_EQ(std::string_view(unit.interface),
+                  "xyz.openbmc_project.State.ProcessorPerformance");
     }
     EXPECT_EQ(std::string_view(tal::nst::dbus_units[0].interface),
               "xyz.openbmc_project.Inventory.Item.Cpu.OperatingConfig");
@@ -3535,6 +3546,25 @@ TEST(NstModuleRegistration, GeneratedDbusUnitTableHasTheTwoClockProperties)
               "xyz.openbmc_project.Inventory.Item.Dimm");
     EXPECT_EQ(std::string_view(tal::nst::dbus_units[1].property),
               "MemoryConfiguredSpeedInMhz");
+    EXPECT_EQ(std::string_view(tal::nst::dbus_units[2].property),
+              "AccumulatedGPUContextUtilizationDuration");
+    EXPECT_EQ(std::string_view(tal::nst::dbus_units[3].property),
+              "AccumulatedSMUtilizationDuration");
+}
+
+// A duration nsmd publishes in nanoseconds (a 64-bit count) is converted to
+// the seconds of its catalog row; the producer hands the record over once.
+TEST_F(Feed, NanosecondRecordIsConvertedToTheSecondsOfItsRow)
+{
+    const auto* context = &tal::nst::gpu::accumulated_gpu_context_util_duration;
+    feed(m, propertyRecord("/gpu0",
+                           "xyz.openbmc_project.State.ProcessorPerformance",
+                           "AccumulatedGPUContextUtilizationDuration", context,
+                           kGpu0, uint64_t{2500000000}));
+    ASSERT_TRUE(waitFor([&] { return m.counters().valuesAdded == 1; }));
+    std::lock_guard<std::mutex> lock(fake.mutex);
+    ASSERT_EQ(fake.values.size(), 1u);
+    EXPECT_DOUBLE_EQ(fake.values[0], 2.5);
 }
 
 TEST_F(Feed, FirstRecordWithDefinitionAndIdentityRegistersAndStreamsItsValue)

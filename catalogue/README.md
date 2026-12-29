@@ -31,7 +31,8 @@ a producer hands a value over in the unit of its D-Bus property. Where the two d
 megahertz on D-Bus, hertz on the wire), the property is listed once in `common/dbus_units.json`:
 `{interface, property, unit, stated_in}`. The interface definitions state a unit only in their description text,
 so it is written down there with the sentence it was taken from. `gen_definitions.py` knows what each unit
-converts to (megahertz, kilohertz: to Hertz) and emits the table `tal::nst::dbus_units` (interface, property, unit,
+converts to (megahertz, kilohertz: to Hertz; nanoseconds: to Seconds) and emits the table `tal::nst::dbus_units`
+(interface, property, unit,
 wire unit, factor); the module multiplies a value that rides on a record of a listed property when the row is in
 that wire unit. A catalog row does not name its D-Bus property: the record does. Nothing of this is in the schema
 database or on the wire.

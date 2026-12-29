@@ -24,3 +24,4 @@ A value is left out of the catalog while the producer does not publish what the 
 | schema | value | reason |
 |---|---|---|
 | gpu | the four throttle durations (power limit, thermal limit, hardware violation, global software violation; no offset allocated) | the producer ignores the supported mask of the response: nsmd publishes all four counters of NSM Get Violation Duration whatever the mask says, so a counter the GPU does not support would be streamed as zero |
+| cpu | the packet CRC error and replay counts of the 14 NVLinks and the CLink (no offset allocated) | the values pldmd reads for them are not plausible as counts: the same large number on every link, and not the number Redfish shows for two of them |

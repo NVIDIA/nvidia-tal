@@ -2,7 +2,7 @@
  "name": "cpu",
  "class_id": 2,
  "type": "CPU",
- "description": "NVIDIA Arm CPU module (PLDM terminus): die temperature average and limits, module and rail power, rail voltages, energy, the enforced EDPc and EDPp limits, the core clock frequency. The product (Grace, Vera) is in the device detail, never in the schema.",
+ "description": "NVIDIA Arm CPU module (PLDM terminus): die temperature average and limits, module and rail power, rail voltages, energy, the enforced EDPc and EDPp limits, the core clock frequency. Memory: the DRAM temperatures, the over-temperature thresholds and the controller clock frequency. Counters: the uptime and the count of retired memory pages. The utilization of each core. The temperature of the CPU voltage regulator and the time the power brake has been asserted. The product (Grace, Vera) is in the device detail, never in the schema.",
  "sensors": [
   {
    "name": "die_temperature_avg",
@@ -94,6 +94,741 @@
    "period": "1s",
    "description": "EDPp power limit the CPU enforces now, watts (PLDM sensor EnforcedEDPp)",
    "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_EnforcedEDPp_0#/Reading"
+  },
+  {
+   "name": "dram_temperature_0",
+   "type": "temperature",
+   "period": "1s",
+   "description": "DRAM temperature sensor 0, degrees C (PLDM DramTemp_0)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_DramTemp_0#/Reading"
+  },
+  {
+   "name": "dram_temperature_1",
+   "type": "temperature",
+   "period": "1s",
+   "description": "DRAM temperature sensor 1, degrees C (PLDM DramTemp_1)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_DramTemp_1#/Reading"
+  },
+  {
+   "name": "dram_temperature_2",
+   "type": "temperature",
+   "period": "1s",
+   "description": "DRAM temperature sensor 2, degrees C (PLDM DramTemp_2)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_DramTemp_2#/Reading"
+  },
+  {
+   "name": "dram_temperature_3",
+   "type": "temperature",
+   "period": "1s",
+   "description": "DRAM temperature sensor 3, degrees C (PLDM DramTemp_3)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_DramTemp_3#/Reading"
+  },
+  {
+   "name": "dram_temperature_4",
+   "type": "temperature",
+   "period": "1s",
+   "description": "DRAM temperature sensor 4, degrees C (PLDM DramTemp_4)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_DramTemp_4#/Reading"
+  },
+  {
+   "name": "dram_temperature_5",
+   "type": "temperature",
+   "period": "1s",
+   "description": "DRAM temperature sensor 5, degrees C (PLDM DramTemp_5)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_DramTemp_5#/Reading"
+  },
+  {
+   "name": "dram_temperature_6",
+   "type": "temperature",
+   "period": "1s",
+   "description": "DRAM temperature sensor 6, degrees C (PLDM DramTemp_6)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_DramTemp_6#/Reading"
+  },
+  {
+   "name": "dram_temperature_7",
+   "type": "temperature",
+   "period": "1s",
+   "description": "DRAM temperature sensor 7, degrees C (PLDM DramTemp_7)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_DramTemp_7#/Reading"
+  },
+  {
+   "name": "memory_overtemp_0",
+   "type": "temperature_limit",
+   "period": "1s",
+   "description": "Memory over-temperature threshold 0, degrees C (PLDM Mem0OvertTemp)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_Mem0OvertTemp_0#/Reading"
+  },
+  {
+   "name": "memory_overtemp_1",
+   "type": "temperature_limit",
+   "period": "1s",
+   "description": "Memory over-temperature threshold 1, degrees C (PLDM Mem1OvertTemp)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_Mem1OvertTemp_0#/Reading"
+  },
+  {
+   "name": "memory_overtemp_2",
+   "type": "temperature_limit",
+   "period": "1s",
+   "description": "Memory over-temperature threshold 2, degrees C (PLDM Mem2OvertTemp)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_Mem2OvertTemp_0#/Reading"
+  },
+  {
+   "name": "memory_overtemp_3",
+   "type": "temperature_limit",
+   "period": "1s",
+   "description": "Memory over-temperature threshold 3, degrees C (PLDM Mem3OvertTemp)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_Mem3OvertTemp_0#/Reading"
+  },
+  {
+   "name": "memory_frequency",
+   "type": "frequency",
+   "period": "31s",
+   "description": "Memory controller clock frequency, hertz (PLDM Freq of the memory controller); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_ProcessorModule_{n}/Sensors/ProcessorModule_{n}_MemCntl_0_Freq_0#/Reading"
+  },
+  {
+   "name": "uptime",
+   "type": "duration",
+   "period": "31s",
+   "description": "Time the CPU has been up, seconds (PLDM CpuUptime); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/CPU_{n}/ProcessorMetrics#/Oem/Nvidia/CPUUptime"
+  },
+  {
+   "name": "memory_page_retirement_count",
+   "type": "count",
+   "period": "31s",
+   "description": "Count of retired memory pages (PLDM PageRetirementCount); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/CPU_{n}/ProcessorMetrics#/Oem/Nvidia/MemoryPageRetirementCount"
+  },
+  {
+   "name": "core_utilization_0",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 0, percent (PLDM CoreUtil_0); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_0#/Reading"
+  },
+  {
+   "name": "core_utilization_1",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 1, percent (PLDM CoreUtil_1); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_1#/Reading"
+  },
+  {
+   "name": "core_utilization_2",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 2, percent (PLDM CoreUtil_2); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_2#/Reading"
+  },
+  {
+   "name": "core_utilization_3",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 3, percent (PLDM CoreUtil_3); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_3#/Reading"
+  },
+  {
+   "name": "core_utilization_4",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 4, percent (PLDM CoreUtil_4); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_4#/Reading"
+  },
+  {
+   "name": "core_utilization_5",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 5, percent (PLDM CoreUtil_5); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_5#/Reading"
+  },
+  {
+   "name": "core_utilization_6",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 6, percent (PLDM CoreUtil_6); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_6#/Reading"
+  },
+  {
+   "name": "core_utilization_7",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 7, percent (PLDM CoreUtil_7); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_7#/Reading"
+  },
+  {
+   "name": "core_utilization_8",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 8, percent (PLDM CoreUtil_8); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_8#/Reading"
+  },
+  {
+   "name": "core_utilization_9",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 9, percent (PLDM CoreUtil_9); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_9#/Reading"
+  },
+  {
+   "name": "core_utilization_10",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 10, percent (PLDM CoreUtil_10); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_10#/Reading"
+  },
+  {
+   "name": "core_utilization_11",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 11, percent (PLDM CoreUtil_11); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_11#/Reading"
+  },
+  {
+   "name": "core_utilization_12",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 12, percent (PLDM CoreUtil_12); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_12#/Reading"
+  },
+  {
+   "name": "core_utilization_13",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 13, percent (PLDM CoreUtil_13); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_13#/Reading"
+  },
+  {
+   "name": "core_utilization_14",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 14, percent (PLDM CoreUtil_14); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_14#/Reading"
+  },
+  {
+   "name": "core_utilization_15",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 15, percent (PLDM CoreUtil_15); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_15#/Reading"
+  },
+  {
+   "name": "core_utilization_16",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 16, percent (PLDM CoreUtil_16); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_16#/Reading"
+  },
+  {
+   "name": "core_utilization_17",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 17, percent (PLDM CoreUtil_17); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_17#/Reading"
+  },
+  {
+   "name": "core_utilization_18",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 18, percent (PLDM CoreUtil_18); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_18#/Reading"
+  },
+  {
+   "name": "core_utilization_19",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 19, percent (PLDM CoreUtil_19); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_19#/Reading"
+  },
+  {
+   "name": "core_utilization_20",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 20, percent (PLDM CoreUtil_20); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_20#/Reading"
+  },
+  {
+   "name": "core_utilization_21",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 21, percent (PLDM CoreUtil_21); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_21#/Reading"
+  },
+  {
+   "name": "core_utilization_22",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 22, percent (PLDM CoreUtil_22); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_22#/Reading"
+  },
+  {
+   "name": "core_utilization_23",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 23, percent (PLDM CoreUtil_23); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_23#/Reading"
+  },
+  {
+   "name": "core_utilization_24",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 24, percent (PLDM CoreUtil_24); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_24#/Reading"
+  },
+  {
+   "name": "core_utilization_25",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 25, percent (PLDM CoreUtil_25); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_25#/Reading"
+  },
+  {
+   "name": "core_utilization_26",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 26, percent (PLDM CoreUtil_26); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_26#/Reading"
+  },
+  {
+   "name": "core_utilization_27",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 27, percent (PLDM CoreUtil_27); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_27#/Reading"
+  },
+  {
+   "name": "core_utilization_28",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 28, percent (PLDM CoreUtil_28); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_28#/Reading"
+  },
+  {
+   "name": "core_utilization_29",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 29, percent (PLDM CoreUtil_29); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_29#/Reading"
+  },
+  {
+   "name": "core_utilization_30",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 30, percent (PLDM CoreUtil_30); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_30#/Reading"
+  },
+  {
+   "name": "core_utilization_31",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 31, percent (PLDM CoreUtil_31); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_31#/Reading"
+  },
+  {
+   "name": "core_utilization_32",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 32, percent (PLDM CoreUtil_32); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_32#/Reading"
+  },
+  {
+   "name": "core_utilization_33",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 33, percent (PLDM CoreUtil_33); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_33#/Reading"
+  },
+  {
+   "name": "core_utilization_34",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 34, percent (PLDM CoreUtil_34); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_34#/Reading"
+  },
+  {
+   "name": "core_utilization_35",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 35, percent (PLDM CoreUtil_35); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_35#/Reading"
+  },
+  {
+   "name": "core_utilization_36",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 36, percent (PLDM CoreUtil_36); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_36#/Reading"
+  },
+  {
+   "name": "core_utilization_37",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 37, percent (PLDM CoreUtil_37); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_37#/Reading"
+  },
+  {
+   "name": "core_utilization_38",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 38, percent (PLDM CoreUtil_38); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_38#/Reading"
+  },
+  {
+   "name": "core_utilization_39",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 39, percent (PLDM CoreUtil_39); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_39#/Reading"
+  },
+  {
+   "name": "core_utilization_40",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 40, percent (PLDM CoreUtil_40); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_40#/Reading"
+  },
+  {
+   "name": "core_utilization_41",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 41, percent (PLDM CoreUtil_41); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_41#/Reading"
+  },
+  {
+   "name": "core_utilization_42",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 42, percent (PLDM CoreUtil_42); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_42#/Reading"
+  },
+  {
+   "name": "core_utilization_43",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 43, percent (PLDM CoreUtil_43); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_43#/Reading"
+  },
+  {
+   "name": "core_utilization_44",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 44, percent (PLDM CoreUtil_44); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_44#/Reading"
+  },
+  {
+   "name": "core_utilization_45",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 45, percent (PLDM CoreUtil_45); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_45#/Reading"
+  },
+  {
+   "name": "core_utilization_46",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 46, percent (PLDM CoreUtil_46); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_46#/Reading"
+  },
+  {
+   "name": "core_utilization_47",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 47, percent (PLDM CoreUtil_47); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_47#/Reading"
+  },
+  {
+   "name": "core_utilization_48",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 48, percent (PLDM CoreUtil_48); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_48#/Reading"
+  },
+  {
+   "name": "core_utilization_49",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 49, percent (PLDM CoreUtil_49); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_49#/Reading"
+  },
+  {
+   "name": "core_utilization_50",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 50, percent (PLDM CoreUtil_50); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_50#/Reading"
+  },
+  {
+   "name": "core_utilization_51",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 51, percent (PLDM CoreUtil_51); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_51#/Reading"
+  },
+  {
+   "name": "core_utilization_52",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 52, percent (PLDM CoreUtil_52); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_52#/Reading"
+  },
+  {
+   "name": "core_utilization_53",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 53, percent (PLDM CoreUtil_53); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_53#/Reading"
+  },
+  {
+   "name": "core_utilization_54",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 54, percent (PLDM CoreUtil_54); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_54#/Reading"
+  },
+  {
+   "name": "core_utilization_55",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 55, percent (PLDM CoreUtil_55); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_55#/Reading"
+  },
+  {
+   "name": "core_utilization_56",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 56, percent (PLDM CoreUtil_56); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_56#/Reading"
+  },
+  {
+   "name": "core_utilization_57",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 57, percent (PLDM CoreUtil_57); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_57#/Reading"
+  },
+  {
+   "name": "core_utilization_58",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 58, percent (PLDM CoreUtil_58); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_58#/Reading"
+  },
+  {
+   "name": "core_utilization_59",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 59, percent (PLDM CoreUtil_59); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_59#/Reading"
+  },
+  {
+   "name": "core_utilization_60",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 60, percent (PLDM CoreUtil_60); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_60#/Reading"
+  },
+  {
+   "name": "core_utilization_61",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 61, percent (PLDM CoreUtil_61); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_61#/Reading"
+  },
+  {
+   "name": "core_utilization_62",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 62, percent (PLDM CoreUtil_62); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_62#/Reading"
+  },
+  {
+   "name": "core_utilization_63",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 63, percent (PLDM CoreUtil_63); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_63#/Reading"
+  },
+  {
+   "name": "core_utilization_64",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 64, percent (PLDM CoreUtil_64); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_64#/Reading"
+  },
+  {
+   "name": "core_utilization_65",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 65, percent (PLDM CoreUtil_65); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_65#/Reading"
+  },
+  {
+   "name": "core_utilization_66",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 66, percent (PLDM CoreUtil_66); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_66#/Reading"
+  },
+  {
+   "name": "core_utilization_67",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 67, percent (PLDM CoreUtil_67); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_67#/Reading"
+  },
+  {
+   "name": "core_utilization_68",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 68, percent (PLDM CoreUtil_68); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_68#/Reading"
+  },
+  {
+   "name": "core_utilization_69",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 69, percent (PLDM CoreUtil_69); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_69#/Reading"
+  },
+  {
+   "name": "core_utilization_70",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 70, percent (PLDM CoreUtil_70); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_70#/Reading"
+  },
+  {
+   "name": "core_utilization_71",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 71, percent (PLDM CoreUtil_71); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_71#/Reading"
+  },
+  {
+   "name": "core_utilization_72",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 72, percent (PLDM CoreUtil_72); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_72#/Reading"
+  },
+  {
+   "name": "core_utilization_73",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 73, percent (PLDM CoreUtil_73); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_73#/Reading"
+  },
+  {
+   "name": "core_utilization_74",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 74, percent (PLDM CoreUtil_74); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_74#/Reading"
+  },
+  {
+   "name": "core_utilization_75",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 75, percent (PLDM CoreUtil_75); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_75#/Reading"
+  },
+  {
+   "name": "core_utilization_76",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 76, percent (PLDM CoreUtil_76); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_76#/Reading"
+  },
+  {
+   "name": "core_utilization_77",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 77, percent (PLDM CoreUtil_77); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_77#/Reading"
+  },
+  {
+   "name": "core_utilization_78",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 78, percent (PLDM CoreUtil_78); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_78#/Reading"
+  },
+  {
+   "name": "core_utilization_79",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 79, percent (PLDM CoreUtil_79); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_79#/Reading"
+  },
+  {
+   "name": "core_utilization_80",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 80, percent (PLDM CoreUtil_80); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_80#/Reading"
+  },
+  {
+   "name": "core_utilization_81",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 81, percent (PLDM CoreUtil_81); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_81#/Reading"
+  },
+  {
+   "name": "core_utilization_82",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 82, percent (PLDM CoreUtil_82); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_82#/Reading"
+  },
+  {
+   "name": "core_utilization_83",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 83, percent (PLDM CoreUtil_83); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_83#/Reading"
+  },
+  {
+   "name": "core_utilization_84",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 84, percent (PLDM CoreUtil_84); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_84#/Reading"
+  },
+  {
+   "name": "core_utilization_85",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 85, percent (PLDM CoreUtil_85); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_85#/Reading"
+  },
+  {
+   "name": "core_utilization_86",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 86, percent (PLDM CoreUtil_86); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_86#/Reading"
+  },
+  {
+   "name": "core_utilization_87",
+   "type": "ratio",
+   "period": "31s",
+   "description": "Utilization of core 87, percent (PLDM CoreUtil_87); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_CPU_0_CoreUtil_87#/Reading"
+  },
+  {
+   "name": "cpu_vr_temperature",
+   "type": "temperature",
+   "period": "1s",
+   "description": "CPU voltage regulator temperature, degrees C (PLDM CPUVRTemp)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_CPU_{n}/Sensors/ProcessorModule_{n}_Vreg_0_CPUVRTemp_0#/Reading"
+  },
+  {
+   "name": "power_brake_assertion_duration",
+   "type": "duration",
+   "period": "31s",
+   "description": "Time the power brake has been asserted since reset, seconds (PLDM PowerBRKAssertionTime); read in the slow polling group of pldmd",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/CPU_{n}/ProcessorMetrics#/Oem/Nvidia/PowerBrakeAssertionDuration"
   }
  ],
  "knobs": [

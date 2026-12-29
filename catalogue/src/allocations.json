@@ -9,11 +9,363 @@
   }
  },
  "cpu": {
-  "_next": 17,
+  "_next": 122,
   "sensors": {
    "compute_overtemp": {
     "offset": 14,
     "type": "temperature_limit"
+   },
+   "core_utilization_0": {
+    "offset": 32,
+    "type": "ratio"
+   },
+   "core_utilization_1": {
+    "offset": 33,
+    "type": "ratio"
+   },
+   "core_utilization_10": {
+    "offset": 42,
+    "type": "ratio"
+   },
+   "core_utilization_11": {
+    "offset": 43,
+    "type": "ratio"
+   },
+   "core_utilization_12": {
+    "offset": 44,
+    "type": "ratio"
+   },
+   "core_utilization_13": {
+    "offset": 45,
+    "type": "ratio"
+   },
+   "core_utilization_14": {
+    "offset": 46,
+    "type": "ratio"
+   },
+   "core_utilization_15": {
+    "offset": 47,
+    "type": "ratio"
+   },
+   "core_utilization_16": {
+    "offset": 48,
+    "type": "ratio"
+   },
+   "core_utilization_17": {
+    "offset": 49,
+    "type": "ratio"
+   },
+   "core_utilization_18": {
+    "offset": 50,
+    "type": "ratio"
+   },
+   "core_utilization_19": {
+    "offset": 51,
+    "type": "ratio"
+   },
+   "core_utilization_2": {
+    "offset": 34,
+    "type": "ratio"
+   },
+   "core_utilization_20": {
+    "offset": 52,
+    "type": "ratio"
+   },
+   "core_utilization_21": {
+    "offset": 53,
+    "type": "ratio"
+   },
+   "core_utilization_22": {
+    "offset": 54,
+    "type": "ratio"
+   },
+   "core_utilization_23": {
+    "offset": 55,
+    "type": "ratio"
+   },
+   "core_utilization_24": {
+    "offset": 56,
+    "type": "ratio"
+   },
+   "core_utilization_25": {
+    "offset": 57,
+    "type": "ratio"
+   },
+   "core_utilization_26": {
+    "offset": 58,
+    "type": "ratio"
+   },
+   "core_utilization_27": {
+    "offset": 59,
+    "type": "ratio"
+   },
+   "core_utilization_28": {
+    "offset": 60,
+    "type": "ratio"
+   },
+   "core_utilization_29": {
+    "offset": 61,
+    "type": "ratio"
+   },
+   "core_utilization_3": {
+    "offset": 35,
+    "type": "ratio"
+   },
+   "core_utilization_30": {
+    "offset": 62,
+    "type": "ratio"
+   },
+   "core_utilization_31": {
+    "offset": 63,
+    "type": "ratio"
+   },
+   "core_utilization_32": {
+    "offset": 64,
+    "type": "ratio"
+   },
+   "core_utilization_33": {
+    "offset": 65,
+    "type": "ratio"
+   },
+   "core_utilization_34": {
+    "offset": 66,
+    "type": "ratio"
+   },
+   "core_utilization_35": {
+    "offset": 67,
+    "type": "ratio"
+   },
+   "core_utilization_36": {
+    "offset": 68,
+    "type": "ratio"
+   },
+   "core_utilization_37": {
+    "offset": 69,
+    "type": "ratio"
+   },
+   "core_utilization_38": {
+    "offset": 70,
+    "type": "ratio"
+   },
+   "core_utilization_39": {
+    "offset": 71,
+    "type": "ratio"
+   },
+   "core_utilization_4": {
+    "offset": 36,
+    "type": "ratio"
+   },
+   "core_utilization_40": {
+    "offset": 72,
+    "type": "ratio"
+   },
+   "core_utilization_41": {
+    "offset": 73,
+    "type": "ratio"
+   },
+   "core_utilization_42": {
+    "offset": 74,
+    "type": "ratio"
+   },
+   "core_utilization_43": {
+    "offset": 75,
+    "type": "ratio"
+   },
+   "core_utilization_44": {
+    "offset": 76,
+    "type": "ratio"
+   },
+   "core_utilization_45": {
+    "offset": 77,
+    "type": "ratio"
+   },
+   "core_utilization_46": {
+    "offset": 78,
+    "type": "ratio"
+   },
+   "core_utilization_47": {
+    "offset": 79,
+    "type": "ratio"
+   },
+   "core_utilization_48": {
+    "offset": 80,
+    "type": "ratio"
+   },
+   "core_utilization_49": {
+    "offset": 81,
+    "type": "ratio"
+   },
+   "core_utilization_5": {
+    "offset": 37,
+    "type": "ratio"
+   },
+   "core_utilization_50": {
+    "offset": 82,
+    "type": "ratio"
+   },
+   "core_utilization_51": {
+    "offset": 83,
+    "type": "ratio"
+   },
+   "core_utilization_52": {
+    "offset": 84,
+    "type": "ratio"
+   },
+   "core_utilization_53": {
+    "offset": 85,
+    "type": "ratio"
+   },
+   "core_utilization_54": {
+    "offset": 86,
+    "type": "ratio"
+   },
+   "core_utilization_55": {
+    "offset": 87,
+    "type": "ratio"
+   },
+   "core_utilization_56": {
+    "offset": 88,
+    "type": "ratio"
+   },
+   "core_utilization_57": {
+    "offset": 89,
+    "type": "ratio"
+   },
+   "core_utilization_58": {
+    "offset": 90,
+    "type": "ratio"
+   },
+   "core_utilization_59": {
+    "offset": 91,
+    "type": "ratio"
+   },
+   "core_utilization_6": {
+    "offset": 38,
+    "type": "ratio"
+   },
+   "core_utilization_60": {
+    "offset": 92,
+    "type": "ratio"
+   },
+   "core_utilization_61": {
+    "offset": 93,
+    "type": "ratio"
+   },
+   "core_utilization_62": {
+    "offset": 94,
+    "type": "ratio"
+   },
+   "core_utilization_63": {
+    "offset": 95,
+    "type": "ratio"
+   },
+   "core_utilization_64": {
+    "offset": 96,
+    "type": "ratio"
+   },
+   "core_utilization_65": {
+    "offset": 97,
+    "type": "ratio"
+   },
+   "core_utilization_66": {
+    "offset": 98,
+    "type": "ratio"
+   },
+   "core_utilization_67": {
+    "offset": 99,
+    "type": "ratio"
+   },
+   "core_utilization_68": {
+    "offset": 100,
+    "type": "ratio"
+   },
+   "core_utilization_69": {
+    "offset": 101,
+    "type": "ratio"
+   },
+   "core_utilization_7": {
+    "offset": 39,
+    "type": "ratio"
+   },
+   "core_utilization_70": {
+    "offset": 102,
+    "type": "ratio"
+   },
+   "core_utilization_71": {
+    "offset": 103,
+    "type": "ratio"
+   },
+   "core_utilization_72": {
+    "offset": 104,
+    "type": "ratio"
+   },
+   "core_utilization_73": {
+    "offset": 105,
+    "type": "ratio"
+   },
+   "core_utilization_74": {
+    "offset": 106,
+    "type": "ratio"
+   },
+   "core_utilization_75": {
+    "offset": 107,
+    "type": "ratio"
+   },
+   "core_utilization_76": {
+    "offset": 108,
+    "type": "ratio"
+   },
+   "core_utilization_77": {
+    "offset": 109,
+    "type": "ratio"
+   },
+   "core_utilization_78": {
+    "offset": 110,
+    "type": "ratio"
+   },
+   "core_utilization_79": {
+    "offset": 111,
+    "type": "ratio"
+   },
+   "core_utilization_8": {
+    "offset": 40,
+    "type": "ratio"
+   },
+   "core_utilization_80": {
+    "offset": 112,
+    "type": "ratio"
+   },
+   "core_utilization_81": {
+    "offset": 113,
+    "type": "ratio"
+   },
+   "core_utilization_82": {
+    "offset": 114,
+    "type": "ratio"
+   },
+   "core_utilization_83": {
+    "offset": 115,
+    "type": "ratio"
+   },
+   "core_utilization_84": {
+    "offset": 116,
+    "type": "ratio"
+   },
+   "core_utilization_85": {
+    "offset": 117,
+    "type": "ratio"
+   },
+   "core_utilization_86": {
+    "offset": 118,
+    "type": "ratio"
+   },
+   "core_utilization_87": {
+    "offset": 119,
+    "type": "ratio"
+   },
+   "core_utilization_9": {
+    "offset": 41,
+    "type": "ratio"
    },
    "cpu_rail_power": {
     "offset": 7,
@@ -23,8 +375,44 @@
     "offset": 12,
     "type": "voltage"
    },
+   "cpu_vr_temperature": {
+    "offset": 120,
+    "type": "temperature"
+   },
    "die_temperature_avg": {
     "offset": 1,
+    "type": "temperature"
+   },
+   "dram_temperature_0": {
+    "offset": 17,
+    "type": "temperature"
+   },
+   "dram_temperature_1": {
+    "offset": 18,
+    "type": "temperature"
+   },
+   "dram_temperature_2": {
+    "offset": 19,
+    "type": "temperature"
+   },
+   "dram_temperature_3": {
+    "offset": 20,
+    "type": "temperature"
+   },
+   "dram_temperature_4": {
+    "offset": 21,
+    "type": "temperature"
+   },
+   "dram_temperature_5": {
+    "offset": 22,
+    "type": "temperature"
+   },
+   "dram_temperature_6": {
+    "offset": 23,
+    "type": "temperature"
+   },
+   "dram_temperature_7": {
+    "offset": 24,
     "type": "temperature"
    },
    "edpc_enforced": {
@@ -43,9 +431,37 @@
     "offset": 11,
     "type": "frequency"
    },
+   "memory_frequency": {
+    "offset": 29,
+    "type": "frequency"
+   },
+   "memory_overtemp_0": {
+    "offset": 25,
+    "type": "temperature_limit"
+   },
+   "memory_overtemp_1": {
+    "offset": 26,
+    "type": "temperature_limit"
+   },
+   "memory_overtemp_2": {
+    "offset": 27,
+    "type": "temperature_limit"
+   },
+   "memory_overtemp_3": {
+    "offset": 28,
+    "type": "temperature_limit"
+   },
+   "memory_page_retirement_count": {
+    "offset": 31,
+    "type": "count"
+   },
    "power": {
     "offset": 6,
     "type": "power"
+   },
+   "power_brake_assertion_duration": {
+    "offset": 121,
+    "type": "duration"
    },
    "soc_rail_power": {
     "offset": 8,
@@ -62,6 +478,10 @@
    "thermal_limit": {
     "offset": 3,
     "type": "temperature_limit"
+   },
+   "uptime": {
+    "offset": 30,
+    "type": "duration"
    }
   }
  },

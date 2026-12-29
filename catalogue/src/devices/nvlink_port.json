@@ -1,0 +1,226 @@
+{
+ "name": "nvlink_port",
+ "class_id": 8,
+ "type": "NVLinkPort",
+ "description": "NVLink port of a device that has NVLink ports, one stream device per port: the link-down and link error recovery counts, the bytes received and transmitted, also those transmitted on VL15, the lanes in use, the packet and error counters, and the training and runtime error flags. The identity of a port is the identity of the device it belongs to, an underscore and the port name (GPU_0_NVLink_7). The schema is not tied to one kind of owner: today the GPU (NSM device) feeds it; another owner feeds the same sensors under its own identity. Source: libnsm/NSM network port commands.",
+ "sensors": [
+  {
+   "name": "link_down_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of link-down events (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.LinkDownedCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/LinkDownedCount"
+  },
+  {
+   "name": "link_error_recovery_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of link error recoveries (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.LinkErrorRecoveryCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/LinkErrorRecoveryCount"
+  },
+  {
+   "name": "unintentional_link_down_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of unintentional link-down events (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.UnintentionalLinkDownCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/UnintentionalLinkDownCount"
+  },
+  {
+   "name": "intentional_link_down_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of intentional link-down events (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.IntentionalLinkDownCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/IntentionalLinkDownCount"
+  },
+  {
+   "name": "rx_bytes",
+   "type": "bytes",
+   "period": "30s",
+   "description": "Bytes received, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics RXBytes)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/RXBytes"
+  },
+  {
+   "name": "tx_bytes",
+   "type": "bytes",
+   "period": "30s",
+   "description": "Bytes transmitted, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics TXBytes)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/TXBytes"
+  },
+  {
+   "name": "lanes_in_use",
+   "type": "lanes",
+   "period": "30s",
+   "description": "Lanes of the link in use (NSM Query Port Characteristics; Redfish Port Oem.Nvidia.TXWidth)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}#/Oem/Nvidia/TXWidth"
+  },
+  {
+   "name": "effective_error",
+   "type": "errors",
+   "period": "30s",
+   "description": "Count of effective errors, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.EffectiveError)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/EffectiveError"
+  },
+  {
+   "name": "ibg2_rx_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of IBG2 packets received, cumulative (NSM Get Port Telemetry Counter; D-Bus IBPort.IBG2RXPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "ibg2_tx_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of IBG2 packets transmitted, cumulative (NSM Get Port Telemetry Counter; D-Bus IBPort.IBG2TXPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "malformed_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of malformed packets, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.MalformedPackets)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/MalformedPackets"
+  },
+  {
+   "name": "mtu_discard",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of packets discarded for the MTU, cumulative (NSM Get Port Telemetry Counter; D-Bus IBPort.MTUDiscard, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "qp1_dropped_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of QP1 packets dropped, cumulative (NSM Get Port Telemetry Counter; D-Bus IBPort.QP1DroppedPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "rx_errors",
+   "type": "errors",
+   "period": "30s",
+   "description": "Count of receive errors, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics RXErrors)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/RXErrors"
+  },
+  {
+   "name": "rx_multicast_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of multicast packets received, cumulative (NSM Get Port Telemetry Counter; D-Bus PortPacketCounters.RXMulticastPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "rx_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of packets received, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Networking.RXFrames)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Networking/RXFrames"
+  },
+  {
+   "name": "rx_remote_physical_error_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of packets received with a remote physical error, cumulative (NSM Get Port Telemetry Counter; D-Bus IBPort.RXRemotePhysicalErrorPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "rx_switch_relay_error_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of packets received with a switch relay error, cumulative (NSM Get Port Telemetry Counter; D-Bus IBPort.RXSwitchRelayErrorPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "rx_unicast_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of unicast packets received, cumulative (NSM Get Port Telemetry Counter; D-Bus PortPacketCounters.RXUnicastPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "symbol_errors",
+   "type": "errors",
+   "period": "30s",
+   "description": "Count of symbol errors, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.SymbolErrors)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/SymbolErrors"
+  },
+  {
+   "name": "total_raw_error",
+   "type": "errors",
+   "period": "30s",
+   "description": "Count of raw errors in total, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.TotalRawError)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/TotalRawError"
+  },
+  {
+   "name": "tx_broadcast_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of broadcast packets transmitted, cumulative (NSM Get Port Telemetry Counter; D-Bus PortPacketCounters.TXBroadcastPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "tx_discard_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of transmit packets discarded, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Networking.TXDiscards)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Networking/TXDiscards"
+  },
+  {
+   "name": "tx_multicast_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of multicast packets transmitted, cumulative (NSM Get Port Telemetry Counter; D-Bus PortPacketCounters.TXMulticastPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "tx_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of packets transmitted, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Networking.TXFrames)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Networking/TXFrames"
+  },
+  {
+   "name": "tx_unicast_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of unicast packets transmitted, cumulative (NSM Get Port Telemetry Counter; D-Bus PortPacketCounters.TXUnicastPkts, not in Redfish)",
+   "non_spec_long_description": "none"
+  },
+  {
+   "name": "vl15_dropped_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of VL15 packets dropped, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.VL15Dropped)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/VL15Dropped"
+  },
+  {
+   "name": "vl15_tx_packets",
+   "type": "packets",
+   "period": "30s",
+   "description": "Count of VL15 packets transmitted, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.VL15TXPackets)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/VL15TXPackets"
+  },
+  {
+   "name": "training_error",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Link training error present (NSM Query Port Status; Redfish Port Metrics Oem.Nvidia.NVLinkErrors.TrainingError)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/NVLinkErrors/TrainingError"
+  },
+  {
+   "name": "runtime_error",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Link runtime error present (NSM Query Port Status; Redfish Port Metrics Oem.Nvidia.NVLinkErrors.RuntimeError)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/NVLinkErrors/RuntimeError"
+  },
+  {
+   "name": "vl15_tx_bytes",
+   "type": "bytes",
+   "period": "30s",
+   "description": "Bytes transmitted on VL15, cumulative (NSM Get Port Telemetry Counter; Redfish Port Metrics Oem.Nvidia.VL15TXBytes)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Ports/NVLink_{p}/Metrics#/Oem/Nvidia/VL15TXBytes"
+  }
+ ],
+ "knobs": []
+}

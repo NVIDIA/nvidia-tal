@@ -126,6 +126,24 @@
    "type": "float64",
    "kind": "counter",
    "description": "Cumulative duration, seconds"
+  },
+  {
+   "name": "packets",
+   "unit": {
+    "pldm": 76
+   },
+   "type": "float64",
+   "kind": "counter",
+   "description": "Cumulative packets (64-bit on the device)"
+  },
+  {
+   "name": "errors",
+   "unit": {
+    "pldm": 79
+   },
+   "type": "float64",
+   "kind": "counter",
+   "description": "Cumulative errors (64-bit on the device)"
   }
  ]
 }

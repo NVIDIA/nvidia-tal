@@ -1,5 +1,5 @@
 {
- "revision": "2026.12.22c-catalogue",
+ "revision": "2026.12.22d-catalogue",
  "manufacturer": "NVIDIA",
- "note": "seventh delivery (CPU values pldmd already reads): 13 memory rows (dram_temperature_0 to 7, memory_overtemp_0 to 3, memory_frequency; offsets 17 to 29); uptime and memory_page_retirement_count (offsets 30 and 31); core_utilization_0 to 87 (offsets 32 to 119); cpu_vr_temperature and power_brake_assertion_duration (offsets 120 and 121). No sensor type is added. The period of each new row is the group pldmd reads the value in today, as built for VR-NVL (1s for the temperatures, 31s for the rest); existing rows, their offsets and their periods are unchanged. Sixth delivery (2026.12.22b): 41 gpu rows and the sensor types ratio, count, bytes, lanes, boolean and duration; 7 device schemas, 190 sensor definitions"
+ "note": "eighth delivery (NVLink ports): the device schema nvlink_port (schema id 8), one stream device per NVLink port, with 31 rows (offsets 1 to 31, 30s): four link-down and recovery counts, the bytes received and transmitted, the lanes in use, 21 packet and error counters, the VL15 bytes transmitted, and the training and runtime error flags; the sensor types packets and errors. Existing rows, their offsets and their periods are unchanged. Seventh delivery (2026.12.22c): 105 cpu rows. Sixth delivery (2026.12.22b): 41 gpu rows and the sensor types ratio, count, bytes, lanes, boolean and duration; 8 device schemas, 221 sensor definitions"
 }

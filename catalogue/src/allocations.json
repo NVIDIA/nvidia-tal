@@ -761,6 +761,135 @@
    }
   }
  },
+ "nvlink_port": {
+  "_next": 32,
+  "sensors": {
+   "effective_error": {
+    "offset": 8,
+    "type": "errors"
+   },
+   "ibg2_rx_packets": {
+    "offset": 9,
+    "type": "packets"
+   },
+   "ibg2_tx_packets": {
+    "offset": 10,
+    "type": "packets"
+   },
+   "intentional_link_down_count": {
+    "offset": 4,
+    "type": "count"
+   },
+   "lanes_in_use": {
+    "offset": 7,
+    "type": "lanes"
+   },
+   "link_down_count": {
+    "offset": 1,
+    "type": "count"
+   },
+   "link_error_recovery_count": {
+    "offset": 2,
+    "type": "count"
+   },
+   "malformed_packets": {
+    "offset": 11,
+    "type": "packets"
+   },
+   "mtu_discard": {
+    "offset": 12,
+    "type": "packets"
+   },
+   "qp1_dropped_packets": {
+    "offset": 13,
+    "type": "packets"
+   },
+   "runtime_error": {
+    "offset": 30,
+    "type": "boolean"
+   },
+   "rx_bytes": {
+    "offset": 5,
+    "type": "bytes"
+   },
+   "rx_errors": {
+    "offset": 14,
+    "type": "errors"
+   },
+   "rx_multicast_packets": {
+    "offset": 15,
+    "type": "packets"
+   },
+   "rx_packets": {
+    "offset": 16,
+    "type": "packets"
+   },
+   "rx_remote_physical_error_packets": {
+    "offset": 17,
+    "type": "packets"
+   },
+   "rx_switch_relay_error_packets": {
+    "offset": 18,
+    "type": "packets"
+   },
+   "rx_unicast_packets": {
+    "offset": 19,
+    "type": "packets"
+   },
+   "symbol_errors": {
+    "offset": 20,
+    "type": "errors"
+   },
+   "total_raw_error": {
+    "offset": 21,
+    "type": "errors"
+   },
+   "training_error": {
+    "offset": 29,
+    "type": "boolean"
+   },
+   "tx_broadcast_packets": {
+    "offset": 22,
+    "type": "packets"
+   },
+   "tx_bytes": {
+    "offset": 6,
+    "type": "bytes"
+   },
+   "tx_discard_packets": {
+    "offset": 23,
+    "type": "packets"
+   },
+   "tx_multicast_packets": {
+    "offset": 24,
+    "type": "packets"
+   },
+   "tx_packets": {
+    "offset": 25,
+    "type": "packets"
+   },
+   "tx_unicast_packets": {
+    "offset": 26,
+    "type": "packets"
+   },
+   "unintentional_link_down_count": {
+    "offset": 3,
+    "type": "count"
+   },
+   "vl15_dropped_packets": {
+    "offset": 27,
+    "type": "packets"
+   },
+   "vl15_tx_bytes": {
+    "offset": 31,
+    "type": "bytes"
+   },
+   "vl15_tx_packets": {
+    "offset": 28,
+    "type": "packets"
+   }
+  }
+ },
  "processor_module": {
   "_next": 8,
   "sensors": {

@@ -2,7 +2,7 @@
  "name": "gpu",
  "class_id": 1,
  "type": "GPU",
- "description": "GPU (NSM device): average die temperature (TAVG) and thermal limit margin (TLIMIT), power and energy, the enforced and requested base power limit, the recommended power limit and base power, the voltage, the graphics and memory clock frequency. Source: libnsm/NSM commands and the VR-NVL GPU configuration.",
+ "description": "GPU (NSM device): average die temperature (TAVG) and thermal limit margin (TLIMIT), power and energy, the enforced and requested base power limit, the recommended power limit and base power, the voltage, the graphics and memory clock frequency. Readings and limits: the GPU utilization and the memory capacity in use, the enforced and requested power cap, and of power smoothing the remaining lifetime of the circuitry and the total module power floor percentage of the profile in effect. Counters and PCIe link: the reset counts (prefix reset_), the PCIe bytes received and transmitted, the lanes of the PCIe link in use and the lanes it supports. Flags (on or off): the MIG, ECC, EGM and confidential compute modes with their pending values, the clock speed lock, the SRAM ECC threshold, the power smoothing switches and whether the driver is loaded. Memory errors: the DRAM row remapping counts and the DRAM and SRAM ECC error counts. Accumulated utilization: the GPU context and SM utilization durations. Source: libnsm/NSM commands and the VR-NVL GPU configuration.",
  "sensors": [
   {
    "name": "tavg",
@@ -87,6 +87,293 @@
    "period": "30s",
    "description": "GPU memory (DRAM) clock frequency, hertz (NSM Get Current Clock Frequency, memory clock; megahertz on the device, on D-Bus and on Redfish, converted for the stream)",
    "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Memory/GPU_{n}_DRAM_0#/OperatingSpeedMhz"
+  },
+  {
+   "name": "utilization",
+   "type": "ratio",
+   "period": "10s",
+   "description": "GPU utilization, percent (NSM Get Current Utilization; Redfish ProcessorMetrics BandwidthPercent); read in the long-running group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/ProcessorMetrics#/BandwidthPercent"
+  },
+  {
+   "name": "memory_capacity_used",
+   "type": "ratio",
+   "period": "10s",
+   "description": "GPU memory (DRAM) capacity in use, percent (NSM Get Memory Capacity Utilization; Redfish MemoryMetrics CapacityUtilizationPercent); read in the long-running group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Memory/GPU_{n}_DRAM_0/MemoryMetrics#/CapacityUtilizationPercent"
+  },
+  {
+   "name": "power_cap_enforced",
+   "type": "power_limit",
+   "period": "30s",
+   "description": "GPU power cap the GPU enforces now, watts (NSM Get Power Limit; Redfish PowerLimitWatts.SetPoint); not the base power limit, which is base_power_limit_enforced",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/EnvironmentMetrics#/PowerLimitWatts/SetPoint"
+  },
+  {
+   "name": "power_cap_requested_persistent",
+   "type": "power_limit",
+   "period": "30s",
+   "description": "Last persistent GPU power cap requested, watts (NSM Get Power Limit; Redfish Oem.Nvidia.RequestedPersistentPowerLimitWatts); NaN when none",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/EnvironmentMetrics#/Oem/Nvidia/RequestedPersistentPowerLimitWatts"
+  },
+  {
+   "name": "power_cap_requested_oneshot",
+   "type": "power_limit",
+   "period": "30s",
+   "description": "Last one-shot GPU power cap requested, watts (NSM Get Power Limit; Redfish Oem.Nvidia.RequestedOneshotPowerLimitWatts); NaN when none",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/EnvironmentMetrics#/Oem/Nvidia/RequestedOneshotPowerLimitWatts"
+  },
+  {
+   "name": "ps_lifetime_remaining",
+   "type": "ratio",
+   "period": "30s",
+   "description": "Power smoothing: remaining lifetime of the circuitry, percent (NSM Get Hardware Circuitry Lifetime Usage; Redfish PowerSmoothing RemainingLifetimeCircuitryPercent)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/PowerSmoothing#/RemainingLifetimeCircuitryPercent"
+  },
+  {
+   "name": "ps_current_tmp_floor_percent",
+   "type": "ratio",
+   "period": "30s",
+   "description": "Power smoothing: total module power (TMP) floor of the profile in effect, percent (NSM Get Current Profile Information; Redfish PowerSmoothing TMPFloorPercent)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/PowerSmoothing#/TMPFloorPercent"
+  },
+  {
+   "name": "reset_pf_flr_entry_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of PF FLR reset entries (NSM Get Device Reset Statistics; Redfish ProcessorResetMetrics PF_FLR_ResetEntryCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/ProcessorResetMetrics#/PF_FLR_ResetEntryCount"
+  },
+  {
+   "name": "reset_pf_flr_exit_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of PF FLR reset exits (NSM Get Device Reset Statistics; Redfish ProcessorResetMetrics PF_FLR_ResetExitCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/ProcessorResetMetrics#/PF_FLR_ResetExitCount"
+  },
+  {
+   "name": "reset_conventional_entry_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of conventional reset entries (NSM Get Device Reset Statistics; Redfish ProcessorResetMetrics ConventionalResetEntryCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/ProcessorResetMetrics#/ConventionalResetEntryCount"
+  },
+  {
+   "name": "reset_conventional_exit_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of conventional reset exits (NSM Get Device Reset Statistics; Redfish ProcessorResetMetrics ConventionalResetExitCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/ProcessorResetMetrics#/ConventionalResetExitCount"
+  },
+  {
+   "name": "reset_fundamental_entry_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of fundamental reset entries (NSM Get Device Reset Statistics; Redfish ProcessorResetMetrics FundamentalResetEntryCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/ProcessorResetMetrics#/FundamentalResetEntryCount"
+  },
+  {
+   "name": "reset_fundamental_exit_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of fundamental reset exits (NSM Get Device Reset Statistics; Redfish ProcessorResetMetrics FundamentalResetExitCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/ProcessorResetMetrics#/FundamentalResetExitCount"
+  },
+  {
+   "name": "reset_irot_exit_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of IRoT reset exits (NSM Get Device Reset Statistics; Redfish ProcessorResetMetrics IRoTResetExitCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/ProcessorResetMetrics#/IRoTResetExitCount"
+  },
+  {
+   "name": "pcie_rx_bytes",
+   "type": "bytes",
+   "period": "30s",
+   "description": "Bytes received over PCIe, cumulative (NSM Query Scalar Group Telemetry, group 5; Redfish ProcessorMetrics Oem.Nvidia.PCIeRXBytes)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/ProcessorMetrics#/Oem/Nvidia/PCIeRXBytes"
+  },
+  {
+   "name": "pcie_tx_bytes",
+   "type": "bytes",
+   "period": "30s",
+   "description": "Bytes transmitted over PCIe, cumulative (NSM Query Scalar Group Telemetry, group 5; Redfish ProcessorMetrics Oem.Nvidia.PCIeTXBytes)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/ProcessorMetrics#/Oem/Nvidia/PCIeTXBytes"
+  },
+  {
+   "name": "pcie_lanes_in_use",
+   "type": "lanes",
+   "period": "30s",
+   "description": "Lanes of the GPU PCIe link in use (NSM Query Scalar Group Telemetry, group 1; Redfish Processor SystemInterface.PCIe.LanesInUse)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}#/SystemInterface/PCIe/LanesInUse"
+  },
+  {
+   "name": "pcie_max_lanes",
+   "type": "lanes",
+   "period": "30s",
+   "description": "Lanes the GPU PCIe link supports at most (NSM Query Scalar Group Telemetry, group 1; Redfish Processor SystemInterface.PCIe.MaxLanes)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}#/SystemInterface/PCIe/MaxLanes"
+  },
+  {
+   "name": "mig_mode_enabled",
+   "type": "boolean",
+   "period": "10s",
+   "description": "MIG mode enabled (D-Bus MigMode.MIGModeEnabled); read in the long-running group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}#/Oem/Nvidia/MIGModeEnabled"
+  },
+  {
+   "name": "ecc_mode_enabled",
+   "type": "boolean",
+   "period": "10s",
+   "description": "ECC mode enabled (D-Bus MemoryECC.ECCModeEnabled); read in the long-running group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}#/MemorySummary/ECCModeEnabled"
+  },
+  {
+   "name": "ecc_mode_pending",
+   "type": "boolean",
+   "period": "10s",
+   "description": "ECC mode pending: the value that applies after the next reset (D-Bus MemoryECC.PendingECCState); read in the long-running group of nsmd",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Settings#/MemorySummary/ECCModeEnabled"
+  },
+  {
+   "name": "sram_ecc_threshold_exceeded",
+   "type": "boolean",
+   "period": "30s",
+   "description": "SRAM ECC error threshold exceeded (D-Bus MemoryECC.isThresholdExceeded)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/ProcessorMetrics#/Oem/Nvidia/SRAMECCErrorThresholdExceeded"
+  },
+  {
+   "name": "egm_mode_enabled",
+   "type": "boolean",
+   "period": "30s",
+   "description": "EGM mode enabled (D-Bus EgmMode.EGMModeEnabled)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}#/Oem/Nvidia/EGMModeEnabled"
+  },
+  {
+   "name": "egm_mode_pending",
+   "type": "boolean",
+   "period": "30s",
+   "description": "EGM mode pending: the value that applies after the next reset (D-Bus EgmMode.PendingEGMModeState)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Settings#/Oem/Nvidia/EGMModeEnabled"
+  },
+  {
+   "name": "cc_mode_enabled",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Confidential compute mode enabled (D-Bus CCMode.CCModeEnabled)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}#/Oem/Nvidia/CCModeEnabled"
+  },
+  {
+   "name": "cc_mode_pending",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Confidential compute mode pending: the value that applies after the next reset (D-Bus CCMode.PendingCCModeState)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Settings#/Oem/Nvidia/CCModeEnabled"
+  },
+  {
+   "name": "cc_dev_mode_enabled",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Confidential compute developer mode enabled (D-Bus CCMode.CCDevModeEnabled)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}#/Oem/Nvidia/CCDevModeEnabled"
+  },
+  {
+   "name": "cc_dev_mode_pending",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Confidential compute developer mode pending: the value that applies after the next reset (D-Bus CCMode.PendingCCDevModeState)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Settings#/Oem/Nvidia/CCDevModeEnabled"
+  },
+  {
+   "name": "clock_speed_locked",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Clock speed locked (D-Bus OperatingConfig.SpeedLocked)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}#/SpeedLocked"
+  },
+  {
+   "name": "ps_enabled",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Power smoothing enabled (D-Bus PowerSmoothing.PowerSmoothingEnabled)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/PowerSmoothing#/Enabled"
+  },
+  {
+   "name": "ps_immediate_ramp_down_enabled",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Power smoothing immediate ramp-down enabled (D-Bus PowerSmoothing.ImmediateRampDownEnabled)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/PowerSmoothing#/ImmediateRampDown"
+  },
+  {
+   "name": "ps_delayed_supported",
+   "type": "boolean",
+   "period": "30s",
+   "description": "Delayed power smoothing supported (D-Bus PowerSmoothing.DelayedPowerSmoothingSupported)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/PowerSmoothing#/DelayedPowerSmoothingSupported"
+  },
+  {
+   "name": "driver_functional",
+   "type": "boolean",
+   "period": "30s",
+   "description": "GPU driver loaded (NSM Get Driver Information; D-Bus OperationalStatus.Functional of the driver software object, off also while the driver state is not known; Redfish SoftwareInventory Status.State, Enabled when on)",
+   "non_spec_long_description": "/redfish/v1/UpdateService/SoftwareInventory/HGX_Driver_GPU_{n}#/Status/State"
+  },
+  {
+   "name": "dram_row_remap_correctable_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of GPU memory (DRAM) rows remapped for correctable errors (NSM Get Row Remapping Counts; Redfish MemoryMetrics Oem.Nvidia.RowRemapping.CorrectableRowRemappingCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Memory/GPU_{n}_DRAM_0/MemoryMetrics#/Oem/Nvidia/RowRemapping/CorrectableRowRemappingCount"
+  },
+  {
+   "name": "dram_row_remap_uncorrectable_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of GPU memory (DRAM) rows remapped for uncorrectable errors (NSM Get Row Remapping Counts; Redfish MemoryMetrics Oem.Nvidia.RowRemapping.UncorrectableRowRemappingCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Memory/GPU_{n}_DRAM_0/MemoryMetrics#/Oem/Nvidia/RowRemapping/UncorrectableRowRemappingCount"
+  },
+  {
+   "name": "dram_ecc_correctable_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of correctable ECC errors of the GPU memory (DRAM) (NSM Get ECC Error Counts; Redfish MemoryMetrics LifeTime.CorrectableECCErrorCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Memory/GPU_{n}_DRAM_0/MemoryMetrics#/LifeTime/CorrectableECCErrorCount"
+  },
+  {
+   "name": "dram_ecc_uncorrectable_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of uncorrectable ECC errors of the GPU memory (DRAM) (NSM Get ECC Error Counts; Redfish MemoryMetrics LifeTime.UncorrectableECCErrorCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Memory/GPU_{n}_DRAM_0/MemoryMetrics#/LifeTime/UncorrectableECCErrorCount"
+  },
+  {
+   "name": "sram_ecc_correctable_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of correctable SRAM ECC errors (NSM Get ECC Error Counts; Redfish ProcessorMetrics CacheMetricsTotal.LifeTime.CorrectableECCErrorCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/ProcessorMetrics#/CacheMetricsTotal/LifeTime/CorrectableECCErrorCount"
+  },
+  {
+   "name": "sram_ecc_uncorrectable_count",
+   "type": "count",
+   "period": "30s",
+   "description": "Count of uncorrectable SRAM ECC errors, SECDED and parity (NSM Get ECC Error Counts; Redfish ProcessorMetrics CacheMetricsTotal.LifeTime.UncorrectableECCErrorCount)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/ProcessorMetrics#/CacheMetricsTotal/LifeTime/UncorrectableECCErrorCount"
+  },
+  {
+   "name": "accumulated_gpu_context_util_duration",
+   "type": "duration",
+   "period": "30s",
+   "description": "Accumulated GPU context utilization time, seconds (NSM Get Accumulated GPU Utilization Time; nanoseconds on D-Bus, converted for the stream; Redfish ProcessorMetrics Oem.Nvidia.AccumulatedGPUContextUtilizationDuration, a duration string there)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/ProcessorMetrics#/Oem/Nvidia/AccumulatedGPUContextUtilizationDuration"
+  },
+  {
+   "name": "accumulated_sm_util_duration",
+   "type": "duration",
+   "period": "30s",
+   "description": "Accumulated SM utilization time, seconds (NSM Get Accumulated GPU Utilization Time; nanoseconds on D-Bus, converted for the stream; Redfish ProcessorMetrics Oem.Nvidia.AccumulatedSMUtilizationDuration, a duration string there)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/ProcessorMetrics#/Oem/Nvidia/AccumulatedSMUtilizationDuration"
   }
  ],
  "knobs": [

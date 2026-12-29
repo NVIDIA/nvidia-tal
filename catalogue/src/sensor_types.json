@@ -72,6 +72,60 @@
    "type": "float32",
    "kind": "reading",
    "description": "Clock frequency, hertz"
+  },
+  {
+   "name": "ratio",
+   "unit": {
+    "pldm": 65
+   },
+   "type": "float32",
+   "kind": "reading",
+   "description": "Ratio, percent"
+  },
+  {
+   "name": "count",
+   "unit": {
+    "pldm": 67
+   },
+   "type": "uint32",
+   "kind": "counter",
+   "description": "Count of events"
+  },
+  {
+   "name": "bytes",
+   "unit": {
+    "pldm": 61
+   },
+   "type": "float64",
+   "kind": "counter",
+   "description": "Cumulative bytes (64-bit on the device)"
+  },
+  {
+   "name": "lanes",
+   "unit": {
+    "pldm": 67
+   },
+   "type": "uint16",
+   "kind": "reading",
+   "description": "Link width, lanes"
+  },
+  {
+   "name": "boolean",
+   "unit": {
+    "pldm": 0
+   },
+   "type": "bool",
+   "kind": "state",
+   "description": "On or off: a mode that is enabled, a condition that is present"
+  },
+  {
+   "name": "duration",
+   "unit": {
+    "pldm": 21
+   },
+   "type": "float64",
+   "kind": "counter",
+   "description": "Cumulative duration, seconds"
   }
  ]
 }

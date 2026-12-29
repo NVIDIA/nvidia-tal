@@ -15,6 +15,7 @@
 #include <sdeventplus/source/io.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -718,6 +719,19 @@ static bool
     return true;
 }
 
+// The longest the first manifest repeat (due 1 s after the activation) may
+// take to arrive by itself on a loaded host.
+static constexpr std::chrono::milliseconds kFirstRepeatWait{5000};
+
+/** A manifest clock that stands still. With it the module records its
+ *  waits for a manifest repeat or the periodic round instead of arming
+ *  them, so a test that counts manifest rounds never gets one from a timer
+ *  that ran out while it was busy (the first repeat is due after 1 s). */
+static NstModule::ManifestClock frozenManifestClock()
+{
+    return [] { return std::chrono::steady_clock::time_point{}; };
+}
+
 /** Stops and joins a test's helper thread when the scope ends, so a failed
  *  ASSERT (which returns from the test body) never leaves a joinable
  *  std::thread behind: its destructor would call std::terminate and take
@@ -809,6 +823,7 @@ struct SendFailure : public ::testing::Test
     void SetUp() override
     {
         m.setLibraryFactoryForTest(fake.factory());
+        m.setManifestClockForTest(frozenManifestClock());
         ASSERT_TRUE(initLoaded(m, "nsmd"));
         ASSERT_TRUE(m.registerTelemetry(
             "/gpu0", "i", "Value",
@@ -3433,6 +3448,7 @@ struct Feed : public ::testing::Test
     void SetUp() override
     {
         m.setLibraryFactoryForTest(fake.factory());
+        m.setManifestClockForTest(frozenManifestClock());
         ASSERT_TRUE(initLoaded(m, "nsmd"));
         m.applyConfig(true, "udp://127.0.0.1:5000");
         ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 1; }));
@@ -5808,10 +5824,18 @@ struct Manifest : public ::testing::Test
     // reach the library (a loaded host, a sanitizer build).
     static constexpr std::chrono::milliseconds kRegistrationWait{10000};
     size_t registered = 0;
+    // The manifest clock, moved by the test (milliseconds): the waits for
+    // a repeat and for the periodic round are recorded, not armed, and
+    // end when the test fires the round timer.
+    std::atomic<std::chrono::milliseconds::rep> clockMs{0};
+    using Ms = std::chrono::milliseconds;
 
     void SetUp() override
     {
         m.setLibraryFactoryForTest(fake.factory());
+        m.setManifestClockForTest([this] {
+            return std::chrono::steady_clock::time_point{Ms{clockMs.load()}};
+        });
         ASSERT_TRUE(initLoaded(m, "nsmd"));
         // Every part carries the number of rounds completed when it was
         // sent: the parts of round n are those tagged n.
@@ -5908,6 +5932,43 @@ struct Manifest : public ::testing::Test
             EXPECT_EQ(sent[d], fake.sensorsOf(d)) << "device " << d;
         }
         EXPECT_EQ(sent.size(), live);
+    }
+
+    /** The round in progress has ended and the worker is idle: the wait
+     *  for the next round as the module armed it. */
+    std::optional<Ms> waitAfter(size_t rounds)
+    {
+        EXPECT_TRUE(waitFor([&] { return m.counters().manifests == rounds; }))
+            << "rounds " << m.counters().manifests << ", expected " << rounds;
+        EXPECT_TRUE(drained(m));
+        return m.manifestWaitForTest();
+    }
+
+    /** Move the clock to `ms` and let the round timer run out. */
+    void fireAt(Ms::rep ms)
+    {
+        clockMs = ms;
+        m.runManifestRoundTimerNowForTest();
+    }
+
+    /** An activation at clock time `at` has just sent its round, the
+     *  `rounds`-th: the three repeats come 1 s, 3 s and 10 s after the
+     *  activation, each a whole round, then the periodic round. */
+    void expectRepeatsThenPeriodic(Ms::rep at, size_t rounds)
+    {
+        EXPECT_EQ(waitAfter(rounds), Ms{1000});
+        fireAt(at + 1000);
+        EXPECT_EQ(waitAfter(rounds + 1), Ms{2000}); // 3 s after activation
+        fireAt(at + 3000);
+        EXPECT_EQ(waitAfter(rounds + 2), Ms{7000}); // 10 s after activation
+        fireAt(at + 10000);
+        EXPECT_EQ(waitAfter(rounds + 3), NstModule::kManifestInterval);
+        fireAt(at + 10000 + NstModule::kManifestInterval.count());
+        EXPECT_EQ(waitAfter(rounds + 4), NstModule::kManifestInterval);
+        for (size_t round = rounds; round < rounds + 4; ++round)
+        {
+            expectComplete(partsOf(round));
+        }
     }
 
     static std::vector<size_t>
@@ -6251,4 +6312,245 @@ TEST_F(Manifest, ActivationAfterARejectedApplyStartsARound)
     EXPECT_TRUE(m.streaming());
     m.runManifestRoundTimerNowForTest();
     ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 3; }));
+}
+
+// --- the manifest repeated shortly after an activation: the listener may
+// open its port after the producers are switched on, and a manifest it
+// refused is not noticed by the sender ---
+
+TEST_F(Manifest, RepeatsFollowASwitchOnAtTheStatedTimesThenThePeriodicRound)
+{
+    EXPECT_EQ(NstModule::kManifestActivationRepeats,
+              (std::array<Ms, 3>{Ms{1000}, Ms{3000}, Ms{10000}}));
+    add(kGpu0, 200);
+    add(kGpu1, 3);
+    settle();
+    EXPECT_FALSE(m.manifestWaitForTest().has_value()); // not active yet
+    clockMs = 500;
+    m.applyConfig(true, kEndpoint);
+    const auto readouts = [&] { return m.counters().readoutUpdates; };
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 1; }));
+    const auto published = readouts();
+    expectRepeatsThenPeriodic(500, 1);
+    // Five rounds: the activation's, three repeats, one periodic; the
+    // repeats publish no read-out (nothing changed).
+    EXPECT_EQ(m.counters().manifests, 5u);
+    EXPECT_EQ(m.statistics().at("nst.manifests"), 5u);
+    EXPECT_EQ(readouts(), published);
+    EXPECT_EQ(fake.wholeManifests, 0u);
+    EXPECT_EQ(m.counters().failures, 0u);
+}
+
+TEST_F(Manifest, RepeatsFollowAnEndpointChangeAndARejectedApplyToo)
+{
+    add(kGpu0, 5);
+    settle();
+    m.applyConfig(true, kEndpoint);
+    expectRepeatsThenPeriodic(0, 1);
+    // A new endpoint, long after: the sequence starts again from there.
+    clockMs = 900000;
+    m.applyConfig(true, "udp://127.0.0.1:5001");
+    expectRepeatsThenPeriodic(900000, 6);
+    // The library inactive after a rejected apply, then active again with
+    // neither the endpoint nor Enabled moved: an activation as well.
+    m.applyConfig(false, "udp://127.0.0.1:5001");
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 3; }));
+    fake.setConfigThrowsOnKey = static_cast<int>(::nst::ConfigKey::ACTIVE);
+    m.applyConfig(true, "udp://127.0.0.1:5001");
+    ASSERT_TRUE(waitFor([&] { return m.counters().failures == 1; }));
+    ASSERT_TRUE(drained(m));
+    EXPECT_FALSE(m.manifestWaitForTest().has_value());
+    fake.setConfigThrowsOnKey = -1;
+    clockMs = 2000000;
+    m.applyConfig(true, "udp://127.0.0.1:5001");
+    expectRepeatsThenPeriodic(2000000, 11);
+}
+
+TEST_F(Manifest, ASwitchOffCancelsTheRepeatsAndNothingIsArmedWhileInactive)
+{
+    add(kGpu0, 5);
+    settle();
+    m.applyConfig(true, kEndpoint);
+    EXPECT_EQ(waitAfter(1), Ms{1000});
+    fireAt(1000);
+    EXPECT_EQ(waitAfter(2), Ms{2000});
+    m.applyConfig(false, kEndpoint);
+    ASSERT_TRUE(waitFor([&] { return m.counters().configApplied == 2; }));
+    ASSERT_TRUE(drained(m));
+    // Nothing pending, and the round timer has nothing to run.
+    EXPECT_FALSE(m.manifestWaitForTest().has_value());
+    const auto parts = fake.manifestParts.load();
+    fireAt(3000);
+    fireAt(10000);
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(fake.manifestParts, parts);
+    EXPECT_EQ(m.counters().manifests, 2u);
+    // A change while inactive publishes the read-out but arms no round.
+    add(kGpu0, 1, 5);
+    settle();
+    EXPECT_FALSE(m.manifestWaitForTest().has_value());
+    EXPECT_EQ(fake.manifestParts, parts);
+    // Switched on again: the whole sequence, from the new activation.
+    clockMs = 60000;
+    m.applyConfig(true, kEndpoint);
+    expectRepeatsThenPeriodic(60000, 3);
+}
+
+TEST_F(Manifest, ASecondActivationRestartsTheRepeats)
+{
+    add(kGpu0, 5);
+    settle();
+    m.applyConfig(true, kEndpoint);
+    EXPECT_EQ(waitAfter(1), Ms{1000});
+    fireAt(1000);
+    EXPECT_EQ(waitAfter(2), Ms{2000});
+    // Activated again 1.5 s after the first time, one repeat done: the
+    // remaining two of the first activation are replaced by three new.
+    clockMs = 1500;
+    m.applyConfig(true, "udp://127.0.0.1:5001");
+    expectRepeatsThenPeriodic(1500, 3);
+    EXPECT_EQ(m.counters().manifests, 7u);
+}
+
+TEST_F(Manifest, AChangeInTheRepeatWindowDoesNotMultiplyTheRounds)
+{
+    add(kGpu0, 300, 1);
+    settle();
+    m.applyConfig(true, kEndpoint);
+    EXPECT_EQ(waitAfter(1), Ms{1000});
+    // A change whose debounce ends 1.2 s after the activation, the first
+    // repeat still waiting: the round of the change stands in for it, and
+    // the next wait is for the 3 s repeat, counted from the activation.
+    clockMs = 1200;
+    add(kGpu1, 1);
+    m.runManifestDebounceNowForTest();
+    EXPECT_EQ(waitAfter(2), Ms{1800});
+    expectComplete(partsOf(1));
+
+    // A change during the 3 s repeat itself: one full round follows that
+    // repeat (as after any change during a round), and then the wait is
+    // for the 10 s repeat. No further round is pending in between.
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    fake.onManifestPart = [this, done](size_t) {
+        if (!done->exchange(true))
+        {
+            m.registerTelemetry(path(kGpu0, 0), "i", "Value", sensor(kGpu0, 0));
+            m.runManifestDebounceNowForTest();
+        }
+    };
+    fireAt(3000);
+    EXPECT_EQ(waitAfter(4), Ms{7000});
+    expectComplete(partsOf(3));
+    fireAt(10000);
+    EXPECT_EQ(waitAfter(5), NstModule::kManifestInterval);
+    // Activation, change, 3 s repeat, its follow-up, 10 s repeat.
+    EXPECT_EQ(m.counters().manifests, 5u);
+    EXPECT_EQ(m.counters().failures, 0u);
+}
+
+TEST_F(Manifest, ARoundLongerThanTheRepeatTimesNeitherOverlapsNorPilesUp)
+{
+    add(kGpu0, 300);
+    settle();
+    // The activation's round takes 3.5 s (the clock moves while its first
+    // part is sent): the 1 s repeat is overdue when it ends.
+    fake.onManifestPart = [this](size_t call) {
+        if (call == 0)
+        {
+            clockMs = 3500;
+        }
+    };
+    m.applyConfig(true, kEndpoint);
+    // It goes one tick after the round, not over it and not at once ...
+    EXPECT_EQ(waitAfter(1), NstModule::kManifestGap);
+    m.runManifestRoundTimerNowForTest();
+    // ... and, started 3.5 s after the activation, it stands in for the
+    // 3 s repeat too: the next wait is for the 10 s one.
+    EXPECT_EQ(waitAfter(2), Ms{6500});
+    fireAt(10000);
+    EXPECT_EQ(waitAfter(3), NstModule::kManifestInterval);
+    EXPECT_EQ(m.counters().manifests, 3u);
+    for (size_t round = 0; round < 3; ++round)
+    {
+        expectComplete(partsOf(round));
+    }
+}
+
+TEST_F(Manifest, ARepeatWithNothingToAnnounceIsSkipped)
+{
+    // Switched on before any device registered: the activation's round is
+    // empty (counted, as before); the repeats send and count nothing but
+    // keep their times, so sensors that register meanwhile are repeated.
+    m.applyConfig(true, kEndpoint);
+    EXPECT_EQ(waitAfter(1), Ms{1000});
+    fireAt(1000);
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(m.manifestWaitForTest(), Ms{2000});
+    EXPECT_EQ(m.counters().manifests, 1u);
+    EXPECT_EQ(fake.manifestParts, 0u);
+    // A sensor registers 1.5 s after the activation; its own round, then
+    // the 3 s and the 10 s repeat carry it.
+    clockMs = 1500;
+    add(kGpu0, 1);
+    m.runManifestDebounceNowForTest();
+    EXPECT_EQ(waitAfter(2), Ms{1500});
+    fireAt(3000);
+    EXPECT_EQ(waitAfter(3), Ms{7000});
+    fireAt(10000);
+    EXPECT_EQ(waitAfter(4), NstModule::kManifestInterval);
+    EXPECT_EQ(fake.manifestParts, 3u);
+}
+
+TEST_F(SendFailure, RecoveryRestartsTheManifestRepeats)
+{
+    // The fixture's clock stands still: every wait is counted from 0.
+    m.runManifestDebounceNowForTest(); // the fixture's registration
+    ASSERT_TRUE(drained(m));
+    const auto first = m.counters().manifests;
+    EXPECT_EQ(m.manifestWaitForTest(), std::chrono::milliseconds{1000});
+    // All three repeats of the switch-on, then the periodic wait.
+    for (size_t repeat = 1; repeat <= 3; ++repeat)
+    {
+        m.runManifestRoundTimerNowForTest();
+        ASSERT_TRUE(
+            waitFor([&] { return m.counters().manifests == first + repeat; }));
+    }
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(m.manifestWaitForTest(), NstModule::kManifestInterval);
+    // Suspended and recovered: the link was down, so the manifest is
+    // repeated after the recovery as after a switch-on.
+    suspend();
+    fake.dispatchOk = true;
+    m.runRecoveryNowForTest();
+    ASSERT_TRUE(waitFor([&] { return m.counters().recoveries == 1; }));
+    ASSERT_TRUE(drained(m));
+    EXPECT_EQ(m.counters().manifests, first + 4);
+    EXPECT_EQ(m.manifestWaitForTest(), std::chrono::milliseconds{1000});
+}
+
+TEST(NstModule, TheFirstManifestRepeatComesByItselfAfterASecond)
+{
+    // The real clock and the real timer: no hook fires the repeat.
+    FakeNst fake;
+    NstModule m(kCatalogue);
+    m.setLibraryFactoryForTest(fake.factory());
+    ASSERT_TRUE(initLoaded(m, "nsmd"));
+    ASSERT_TRUE(m.registerTelemetry("/gpu0", "i", "Value", gpuMeta(m, kGpu0)));
+    ASSERT_TRUE(waitFor([&] { return m.counters().libraryRegistered == 1; }));
+    m.runManifestDebounceNowForTest();
+    ASSERT_TRUE(drained(m));
+    const auto start = std::chrono::steady_clock::now();
+    m.applyConfig(true, "udp://127.0.0.1:5000");
+    ASSERT_TRUE(waitFor([&] { return m.counters().manifests == 1; }));
+    const auto wait = m.manifestWaitForTest();
+    ASSERT_TRUE(wait.has_value());
+    EXPECT_LE(*wait, NstModule::kManifestActivationRepeats[0]);
+    ASSERT_TRUE(
+        waitFor([&] { return m.counters().manifests == 2; }, kFirstRepeatWait));
+    // A timer does not run out early (to within its start inside the
+    // handler, see the tick spacing case): the repeat is not a burst.
+    EXPECT_GE(std::chrono::steady_clock::now() - start,
+              NstModule::kManifestActivationRepeats[0] / 2);
+    EXPECT_EQ(fake.manifestParts, 2u);
+    EXPECT_EQ(fake.wholeManifests, 0u);
 }

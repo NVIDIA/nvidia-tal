@@ -330,8 +330,26 @@ class NstModule : public TelemetryHandler
      *  after a recovery; kManifestDebounce after a change (sensor or device
      *  added or removed, detail changed; a burst of changes gives one
      *  round); and kManifestInterval after the last round ended (5 min:
-     *  spec 18.7.1 recommends 5 to 60 min; proven at 30 s on 2 Nov). */
+     *  spec 18.7.1 recommends 5 to 60 min; proven at 30 s on 2 Nov).
+     *
+     *  After an activation (every "at once" case above) the round is
+     *  repeated kManifestActivationRepeats after the activation, then the
+     *  kManifestInterval repeat takes over. The manifest travels over UDP
+     *  and a listener that is not up yet refuses it without the sender
+     *  noticing: the listener on the same controller opens its port a few
+     *  hundred milliseconds after the producers are switched on, one on
+     *  another controller within about a second. The times are counted
+     *  from the activation, not from the end of the previous round, and a
+     *  repeat never overlaps a round: one that falls due while a round is
+     *  running starts after it, and a round that started at or after a
+     *  repeat's time stands in for that repeat. An activation therefore
+     *  gives at most 1 + kManifestActivationRepeats.size() rounds of its
+     *  own. A repeat with no sensor to announce is skipped. */
     static constexpr std::chrono::milliseconds kManifestInterval{300000};
+    static constexpr std::array<std::chrono::milliseconds, 3>
+        kManifestActivationRepeats{std::chrono::milliseconds{1000},
+                                   std::chrono::milliseconds{3000},
+                                   std::chrono::milliseconds{10000}};
     static constexpr std::chrono::milliseconds kManifestDebounce{1000};
     static constexpr size_t kManifestChunkSensors = 128;
     static constexpr std::chrono::milliseconds kManifestGap{20};
@@ -545,6 +563,20 @@ class NstModule : public TelemetryHandler
     /** The same for the manifest change debounce: handle a pending change
      *  now. Nothing when no change is pending. */
     void runManifestDebounceNowForTest();
+    /** The clock the manifest repeats are measured with, instead of
+     *  std::chrono::steady_clock; set before namespaceInit. With a test
+     *  clock the waits for a repeat and for the periodic round are not
+     *  armed on the worker's loop (they would run in real time): they are
+     *  recorded (manifestWaitForTest) and end only through
+     *  runManifestRoundTimerNowForTest. The 20 ms ticks inside a round
+     *  stay real. */
+    using ManifestClock =
+        std::function<std::chrono::steady_clock::time_point()>;
+    void setManifestClockForTest(ManifestClock clock);
+    /** The wait the round timer was last armed with for the next round (a
+     *  repeat after an activation, or the periodic round); empty while
+     *  none is pending (inactive, or a round is running). */
+    std::optional<std::chrono::milliseconds> manifestWaitForTest() const;
     /** Run `job` on the worker thread (after the jobs already queued). */
     void postForTest(std::function<void()> job);
     /** Log sink the module's log helper (logLine) calls instead of lg2
@@ -827,10 +859,25 @@ class NstModule : public TelemetryHandler
     void workerDispatch() noexcept;
     void workerApplyConfig(bool enabled, std::string endpoint,
                            std::string actuationEndpoint) noexcept;
-    /** Worker thread: publish the read-out and start a fresh manifest
-     *  round, replacing one in progress (streaming started, the endpoint
-     *  changed, recovery: the listener must get every entry again). */
+    /** Worker thread, an activation: publish the read-out, start a fresh
+     *  manifest round, replacing one in progress (streaming started, the
+     *  endpoint changed, the library active again, recovery: the listener
+     *  must get every entry again), and start the sequence of repeats
+     *  (kManifestActivationRepeats) from now. */
     void workerManifestNow() noexcept;
+    /** Worker thread, a round ended (or a repeat was skipped): arm the
+     *  round timer for the next one. `again`: a change came during the
+     *  round, one tick; else the next repeat still pending after the
+     *  activation, at its time or one tick from now when that has passed;
+     *  else the periodic round. */
+    void armNextManifestRound(bool again) noexcept;
+    /** Worker thread: arm the round timer for the next round, `delay` from
+     *  now; `repeat`: it is the pending repeat after an activation. */
+    void armManifestWait(std::chrono::milliseconds delay, bool repeat) noexcept;
+    /** Worker thread: no device has a sensor in the library's manifest. */
+    bool manifestEmpty() const noexcept;
+    /** Worker thread: now, by the manifest clock. */
+    std::chrono::steady_clock::time_point manifestNow() const;
     /** Worker thread, debounce timer: the manifest changed. Publishes the
      *  read-out; starts a round, or, while one is in progress, asks for a
      *  full round after it (the round in progress is not restarted, so a
@@ -852,8 +899,8 @@ class NstModule : public TelemetryHandler
      *  on with the next one. Runs only while the library is active
      *  (workerApplyConfig stops the round when it turns it inactive). Arms
      *  the round timer: kManifestGap while
-     *  parts remain, else kManifestInterval (kManifestGap when a change
-     *  asked for another round). */
+     *  parts remain, else as armNextManifestRound says (kManifestGap when a
+     * change asked for another round). */
     void workerManifestStep() noexcept;
     /** Worker thread: forget the round in progress and disarm its timer
      *  (the library went inactive, or a fresh round replaces it). */
@@ -1040,6 +1087,18 @@ class NstModule : public TelemetryHandler
     bool manifestRoundRunning_ = false;
     bool manifestRoundFailed_ = false; // a part of this round was refused
     bool manifestRoundAgain_ = false;  // a change asked for a round after it
+    // Repeats after an activation (kManifestActivationRepeats): when the
+    // activation was, the next repeat still pending (size() = none), whether
+    // the round timer is waiting for that repeat, and when the round in
+    // progress (or the last one) started.
+    std::chrono::steady_clock::time_point manifestActivatedAt_{};
+    size_t manifestRepeatNext_ = kManifestActivationRepeats.size();
+    bool manifestRepeatArmed_ = false;
+    std::chrono::steady_clock::time_point manifestRoundStartedAt_{};
+    ManifestClock manifestClock_; // tests only; empty = steady_clock
+    // The wait for the next round as last armed, -1 = none (tests read it
+    // from another thread: manifestWaitForTest).
+    std::atomic<std::chrono::milliseconds::rep> manifestWaitMs_{-1};
     bool enabled_ = false;
     bool active_ = false;
     bool suspended_ = false;

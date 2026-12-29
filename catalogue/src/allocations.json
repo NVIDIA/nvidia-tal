@@ -890,6 +890,47 @@
    }
   }
  },
+ "pcie_port": {
+  "_next": 10,
+  "sensors": {
+   "correctable_error_count": {
+    "offset": 1,
+    "type": "count"
+   },
+   "fatal_error_count": {
+    "offset": 3,
+    "type": "count"
+   },
+   "l0_to_recovery_count": {
+    "offset": 4,
+    "type": "count"
+   },
+   "nak_received_count": {
+    "offset": 8,
+    "type": "count"
+   },
+   "nak_sent_count": {
+    "offset": 7,
+    "type": "count"
+   },
+   "nonfatal_error_count": {
+    "offset": 2,
+    "type": "count"
+   },
+   "replay_count": {
+    "offset": 5,
+    "type": "count"
+   },
+   "replay_rollover_count": {
+    "offset": 6,
+    "type": "count"
+   },
+   "unsupported_request_count": {
+    "offset": 9,
+    "type": "count"
+   }
+  }
+ },
  "processor_module": {
   "_next": 8,
   "sensors": {

@@ -44,6 +44,10 @@ constexpr auto kTelemetryInterface = "com.nvidia.Telemetry.Nst.Telemetry";
  *  AllowedTransports. */
 constexpr auto kActuationPath = "/xyz/openbmc_project/telemetry/nst/actuation";
 constexpr auto kActuationInterface = "com.nvidia.Telemetry.Nst.Actuation";
+/** The gateway's ingress object. It exists only on the controller that hosts
+ *  the gateway; a producer there sends to it (see readChain). */
+constexpr auto kIngressPath = "/xyz/openbmc_project/telemetry/nst/ingress";
+constexpr auto kIngressInterface = "com.nvidia.Telemetry.Nst.Ingress";
 
 /** Value types of the interfaces' properties (PDI: boolean, string, uint16,
  *  array of string; an enum property arrives as its string). */
@@ -124,8 +128,18 @@ using GetAllFn = std::function<void(
  * an absent object included, ends the chain and is the reply's error; no
  * other object is read in its place. Shared by the production source and
  * its tests.
+ *
+ * A third step reads the gateway's ingress object. Where it exists and has
+ * an Address, its Address, Port and protocols replace both
+ * destinations (applyIngress); Enabled and ActuationEnabled stay as read.
+ * Its absence, or any error of this step, leaves the reply as merged.
  */
 void readChain(const GetAllFn& getAll, ReadHandler handler);
+
+/** Replaces both destinations in `merged` with the ingress object's Address,
+ *  Port (9091 when absent) and protocols. An ingress without an Address
+ *  changes nothing. */
+void applyIngress(Properties& merged, const Properties& ingress);
 
 /** The Transport values a producer can use: the telemetry channel streams
  *  UDP to the gateway, the actuation channel is dialled over TCP. Values

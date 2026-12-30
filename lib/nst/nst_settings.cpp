@@ -39,13 +39,15 @@ class SdbusSource : public Source
     {
         bus_.emplace(open_());
         bus_->attach_event(loop, SD_EVENT_PRIORITY_NORMAL);
-        // A change on either object re-reads both: the module applies one
-        // merged view.
+        // A change on any of the objects re-reads all of them: the module
+        // applies one merged view. The ingress object exists only on the
+        // gateway's controller; elsewhere its match never fires.
         auto changed =
             std::make_shared<std::function<void()>>(std::move(onChanged));
         for (const auto& [path, interface] :
              {std::pair{kTelemetryPath, kTelemetryInterface},
-              std::pair{kActuationPath, kActuationInterface}})
+              std::pair{kActuationPath, kActuationInterface},
+              std::pair{kIngressPath, kIngressInterface}})
         {
             matches_.push_back(std::make_unique<sdbusplus::bus::match_t>(
                 *bus_,
@@ -62,7 +64,7 @@ class SdbusSource : public Source
             throw std::runtime_error("settings bus not attached");
         }
         slots_.clear(); // cancels every step of a read still in flight
-        slots_.reserve(2);
+        slots_.reserve(3);
         readChain(
             [this](const char* path, const char* interface,
                    std::function<void(Properties, std::string)> reply) {
@@ -175,6 +177,50 @@ Properties mergeActuation(Properties telemetry, const Properties& actuation)
     return telemetry;
 }
 
+// A producer on the gateway's controller. There the telemetry and
+// actuation objects describe the gateway's egress (the collector, QUIC),
+// which a producer cannot use. The same controller carries the gateway's
+// ingress object, and a producer takes its destination from it. Enabled
+// stays the telemetry object's: one switch for the gateway and its local
+// producers. Without the ingress object nothing changes.
+void applyIngress(Properties& merged, const Properties& ingress)
+{
+    const auto text = [&ingress](const char* name) {
+        const auto it = ingress.find(name);
+        const auto* v = it != ingress.end()
+                            ? std::get_if<std::string>(&it->second)
+                            : nullptr;
+        return v != nullptr ? *v : std::string{};
+    };
+    const auto enumerator = [&text](const char* name) {
+        const std::string v = text(name);
+        const auto dot = v.rfind('.');
+        return dot == std::string::npos ? v : v.substr(dot + 1);
+    };
+    const std::string address = text("Address");
+    if (address.empty())
+    {
+        return;
+    }
+    uint16_t port = 9091;
+    if (const auto it = ingress.find("Port"); it != ingress.end())
+    {
+        if (const auto* v = std::get_if<uint16_t>(&it->second))
+        {
+            port = *v;
+        }
+    }
+    merged["Address"] = address;
+    merged["Port"] = port;
+    merged["Transport"] = "com.nvidia.Telemetry.Nst.Telemetry.Transport." +
+                          enumerator("TelemetryProtocol");
+    merged[kActuationAddress] = address;
+    merged[kActuationPort] = port;
+    merged[kActuationTransport] =
+        "com.nvidia.Telemetry.Nst.Actuation.Transport." +
+        enumerator("ActuationProtocol");
+}
+
 void readChain(const GetAllFn& getAll, ReadHandler handler)
 {
     // The handler is shared by the steps: each step's reply lambda is a
@@ -193,14 +239,26 @@ void readChain(const GetAllFn& getAll, ReadHandler handler)
             return;
         }
         getAll(kActuationPath, kActuationInterface,
-               [done, telemetry = std::move(telemetry)](
+               [getAll, done, telemetry = std::move(telemetry)](
                    Properties actuation, std::string actuationError) mutable {
             if (!actuationError.empty())
             {
                 (*done)({}, "actuation object: " + actuationError);
                 return;
             }
-            (*done)(mergeActuation(std::move(telemetry), actuation), {});
+            // Third step, the ingress object. Its absence (or any error)
+            // leaves the two objects as read.
+            auto merged = std::make_shared<Properties>(
+                mergeActuation(std::move(telemetry), actuation));
+            getAll(
+                kIngressPath, kIngressInterface,
+                [done, merged](Properties ingress, std::string ingressError) {
+                if (ingressError.empty())
+                {
+                    applyIngress(*merged, ingress);
+                }
+                (*done)(std::move(*merged), {});
+            });
         });
     });
 }

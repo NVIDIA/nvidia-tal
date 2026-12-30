@@ -2,7 +2,7 @@
  "name": "gpu",
  "class_id": 1,
  "type": "GPU",
- "description": "GPU (NSM device): average die temperature (TAVG) and thermal limit margin (TLIMIT), power and energy, the enforced and requested base power limit, the recommended power limit and base power, the voltage, the graphics and memory clock frequency. Readings and limits: the GPU utilization and the memory capacity in use, the enforced and requested power cap, and of power smoothing the remaining lifetime of the circuitry and the total module power floor percentage of the profile in effect. Counters and PCIe link: the reset counts (prefix reset_), the PCIe bytes received and transmitted, the lanes of the PCIe link in use and the lanes it supports. Flags (on or off): the MIG, ECC, EGM and confidential compute modes with their pending values, the clock speed lock, the SRAM ECC threshold, the power smoothing switches and whether the driver is loaded. Memory errors: the DRAM row remapping counts and the DRAM and SRAM ECC error counts. Accumulated utilization: the GPU context and SM utilization durations. Source: libnsm/NSM commands and the VR-NVL GPU configuration.",
+ "description": "GPU (NSM device): average die temperature (TAVG) and thermal limit margin (TLIMIT), power and energy, the enforced and requested base power limit, the recommended power limit and base power, the voltage, the graphics and memory clock frequency. Readings and limits: the GPU utilization and the memory capacity in use, the enforced and requested power cap, and of power smoothing the remaining lifetime of the circuitry and the total module power floor percentage of the profile in effect. Counters and PCIe link: the reset counts (prefix reset_), the PCIe bytes received and transmitted, the lanes of the PCIe link in use and the lanes it supports. Flags (on or off): the MIG, ECC, EGM and confidential compute modes with their pending values, the clock speed lock, the SRAM ECC threshold, the power smoothing switches and whether the driver is loaded. Memory errors: the DRAM row remapping counts and the DRAM and SRAM ECC error counts. Accumulated utilization: the GPU context and SM utilization durations. Peak power, and of power smoothing the total module power setting and its floor. Source: libnsm/NSM commands and the VR-NVL GPU configuration.",
  "sensors": [
   {
    "name": "tavg",
@@ -374,6 +374,27 @@
    "period": "30s",
    "description": "Accumulated SM utilization time, seconds (NSM Get Accumulated GPU Utilization Time; nanoseconds on D-Bus, converted for the stream; Redfish ProcessorMetrics Oem.Nvidia.AccumulatedSMUtilizationDuration, a duration string there)",
    "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/ProcessorMetrics#/Oem/Nvidia/AccumulatedSMUtilizationDuration"
+  },
+  {
+   "name": "peak_power",
+   "type": "power",
+   "period": "30s",
+   "description": "Peak power, watts (NSM Get Max Observed Power, sensor id 0; Redfish HGX_GPU_N_Power_0 PeakReading)",
+   "non_spec_long_description": "/redfish/v1/Chassis/HGX_GPU_{n}/Sensors/HGX_GPU_{n}_Power_0#/PeakReading"
+  },
+  {
+   "name": "ps_current_tmp_setting",
+   "type": "power",
+   "period": "30s",
+   "description": "Power smoothing: current total module power (TMP) setting, watts (NSM Get Power Smoothing Feature Info; Redfish PowerSmoothing TMPWatts)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/PowerSmoothing#/TMPWatts"
+  },
+  {
+   "name": "ps_current_tmp_floor_setting",
+   "type": "power",
+   "period": "30s",
+   "description": "Power smoothing: current total module power (TMP) floor setting, watts (NSM Get Power Smoothing Feature Info; Redfish PowerSmoothing TMPFloorWatts)",
+   "non_spec_long_description": "/redfish/v1/Systems/HGX_Baseboard_0/Processors/GPU_{n}/Oem/Nvidia/PowerSmoothing#/TMPFloorWatts"
   }
  ],
  "knobs": [

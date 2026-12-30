@@ -1,5 +1,5 @@
 {
- "revision": "2026.12.22e-catalogue",
+ "revision": "2026.12.22f-catalogue",
  "manufacturer": "NVIDIA",
- "note": "ninth delivery (PCIe ports): the device schema pcie_port (schema id 9), one stream device per PCIe port, with 9 rows of type count (offsets 1 to 9, 30s): the correctable, non-fatal and fatal error counts, the L0 to recovery count, the replay and replay rollover counts, the NAKs sent and received and the unsupported request count. No sensor type is added. Existing rows, their offsets and their periods are unchanged. Eighth delivery (2026.12.22d): the device schema nvlink_port with 31 rows and the sensor types packets and errors. Seventh delivery (2026.12.22c): 105 cpu rows. Sixth delivery (2026.12.22b): 41 gpu rows and the sensor types ratio, count, bytes, lanes, boolean and duration; 9 device schemas, 230 sensor definitions"
+ "note": "tenth delivery (GPU values that were read but not handed over): peak_power, ps_current_tmp_setting and ps_current_tmp_floor_setting (gpu offsets 57 to 59, 30s). Existing rows, their offsets and their periods are unchanged; 9 device schemas, 233 sensor definitions. Ninth delivery (2026.12.22e): the device schema pcie_port with 9 rows. Eighth delivery (2026.12.22d): the device schema nvlink_port with 31 rows. Seventh delivery (2026.12.22c): 105 cpu rows. Sixth delivery (2026.12.22b): 41 gpu rows"
 }

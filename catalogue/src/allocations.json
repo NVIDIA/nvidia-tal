@@ -486,7 +486,7 @@
   }
  },
  "gpu": {
-  "_next": 57,
+  "_next": 60,
   "sensors": {
    "accumulated_gpu_context_util_duration": {
     "offset": 55,
@@ -600,6 +600,10 @@
     "offset": 31,
     "type": "bytes"
    },
+   "peak_power": {
+    "offset": 57,
+    "type": "power"
+   },
    "power": {
     "offset": 4,
     "type": "power"
@@ -619,6 +623,14 @@
    "ps_current_tmp_floor_percent": {
     "offset": 22,
     "type": "ratio"
+   },
+   "ps_current_tmp_floor_setting": {
+    "offset": 59,
+    "type": "power"
+   },
+   "ps_current_tmp_setting": {
+    "offset": 58,
+    "type": "power"
    },
    "ps_delayed_supported": {
     "offset": 47,

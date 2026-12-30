@@ -26,6 +26,7 @@
 
 #include <gtest/gtest.h>
 
+using tal::nst_settings::applyIngress;
 using tal::nst_settings::Endpoints;
 using tal::nst_settings::endpointsFrom;
 using tal::nst_settings::GetAllFn;
@@ -37,6 +38,8 @@ using tal::nst_settings::kActuationPath;
 using tal::nst_settings::kActuationPort;
 using tal::nst_settings::kActuationTransport;
 using tal::nst_settings::kActuationTransportTcp;
+using tal::nst_settings::kIngressInterface;
+using tal::nst_settings::kIngressPath;
 using tal::nst_settings::kTelemetryInterface;
 using tal::nst_settings::kTelemetryPath;
 using tal::nst_settings::kTransportUdp;
@@ -440,11 +443,15 @@ TEST(ReadChain, ReadsTheTelemetryThenTheActuationObjectAndMergesThem)
     std::string error;
     bus.run(out, error);
     EXPECT_TRUE(error.empty()) << error;
-    ASSERT_EQ(bus.requests.size(), 2u);
+    // The third request is the ingress object; it is absent here (a
+    // controller without the gateway), so the reply is the two as merged.
+    ASSERT_EQ(bus.requests.size(), 3u);
     EXPECT_EQ(bus.requests[0],
               std::string(kTelemetryPath) + " " + kTelemetryInterface);
     EXPECT_EQ(bus.requests[1],
               std::string(kActuationPath) + " " + kActuationInterface);
+    EXPECT_EQ(bus.requests[2],
+              std::string(kIngressPath) + " " + kIngressInterface);
     EXPECT_EQ(out, mergeActuation(telemetry, actuation));
     EXPECT_EQ(std::get<bool>(out.at(kActuationEnabled)), true);
     EXPECT_EQ(std::get<uint16_t>(out.at(kActuationPort)), 9091u);
@@ -498,6 +505,124 @@ TEST(ReadChain, AnErrorOfEitherStepEndsTheChain)
     EXPECT_NE(error.find("actuation object"), std::string::npos) << error;
     EXPECT_NE(error.find(kActuationPath), std::string::npos) << error;
     EXPECT_EQ(bus.requests.size(), 3u);
+}
+
+// --- a producer on the gateway's controller ---
+
+namespace
+{
+/** The two objects as the gateway's controller holds them: the egress to a
+ *  collector over QUIC, which a producer cannot use. */
+Properties gatewayEgressTelemetry()
+{
+    Properties p;
+    p["Enabled"] = true;
+    p["Address"] = std::string("192.0.2.10");
+    p["Port"] = uint16_t{9097};
+    p["Transport"] =
+        std::string("com.nvidia.Telemetry.Nst.Telemetry.Transport.QUIC");
+    return p;
+}
+Properties gatewayEgressActuation()
+{
+    Properties p;
+    p["Enabled"] = false;
+    p["Address"] = std::string("192.0.2.10");
+    p["Port"] = uint16_t{9097};
+    p["Transport"] =
+        std::string("com.nvidia.Telemetry.Nst.Actuation.Transport.QUIC");
+    return p;
+}
+Properties gatewayIngress()
+{
+    Properties p;
+    p["Address"] = std::string("172.31.13.241");
+    p["Port"] = uint16_t{9091};
+    p["TelemetryProtocol"] =
+        std::string("com.nvidia.Telemetry.Nst.Ingress.Protocol.UDP");
+    p["ActuationProtocol"] =
+        std::string("com.nvidia.Telemetry.Nst.Ingress.Protocol.TCP");
+    return p;
+}
+} // namespace
+
+TEST(ReadChain, OnTheGatewaysControllerTheIngressIsTheDestination)
+{
+    ScriptedBus bus;
+    bus.replies[kTelemetryPath] = {gatewayEgressTelemetry(), ""};
+    bus.replies[kActuationPath] = {gatewayEgressActuation(), ""};
+    Properties out;
+    std::string error;
+    // Without the ingress object the egress cannot be used by a producer.
+    bus.run(out, error);
+    EXPECT_TRUE(error.empty()) << error;
+    EXPECT_TRUE(endpointsFrom(out).telemetry.empty());
+    // With it, the destination is the ingress and the switches stay as
+    // the two objects have them.
+    bus.requests.clear();
+    bus.replies[kIngressPath] = {gatewayIngress(), ""};
+    bus.run(out, error);
+    EXPECT_TRUE(error.empty()) << error;
+    ASSERT_EQ(bus.requests.size(), 3u);
+    EXPECT_EQ(bus.requests[2],
+              std::string(kIngressPath) + " " + kIngressInterface);
+    auto e = endpointsFrom(out);
+    EXPECT_TRUE(e.enabled);
+    EXPECT_EQ(e.telemetry, "udp://172.31.13.241:9091");
+    EXPECT_TRUE(e.actuation.empty()); // ActuationEnabled is false
+    EXPECT_TRUE(e.problem.empty()) << e.problem;
+    out[kActuationEnabled] = true;
+    EXPECT_EQ(endpointsFrom(out).actuation, "tcp://172.31.13.241:9091");
+}
+
+TEST(ReadChain, AnIngressErrorLeavesTheTwoObjectsAsRead)
+{
+    ScriptedBus bus;
+    Properties telemetry;
+    telemetry["Enabled"] = true;
+    telemetry["Address"] = std::string("172.31.13.241");
+    Properties actuation;
+    actuation["Enabled"] = true;
+    bus.replies[kTelemetryPath] = {telemetry, ""};
+    bus.replies[kActuationPath] = {actuation, ""};
+    bus.replies[kIngressPath] = {
+        gatewayIngress(), "GetAll failed: org.freedesktop.DBus.Error.NoReply"};
+    Properties out;
+    std::string error;
+    bus.run(out, error);
+    EXPECT_TRUE(error.empty()) << error;
+    EXPECT_EQ(out, mergeActuation(telemetry, actuation));
+}
+
+TEST(ApplyIngress, ReplacesBothDestinationsAndKeepsTheSwitches)
+{
+    auto p = mergeActuation(gatewayEgressTelemetry(), gatewayEgressActuation());
+    applyIngress(p, gatewayIngress());
+    EXPECT_EQ(std::get<std::string>(p.at("Address")), "172.31.13.241");
+    EXPECT_EQ(std::get<uint16_t>(p.at("Port")), 9091u);
+    EXPECT_EQ(std::get<std::string>(p.at("Transport")), kTransportUdp);
+    EXPECT_EQ(std::get<std::string>(p.at(kActuationAddress)), "172.31.13.241");
+    EXPECT_EQ(std::get<uint16_t>(p.at(kActuationPort)), 9091u);
+    EXPECT_EQ(std::get<std::string>(p.at(kActuationTransport)),
+              kActuationTransportTcp);
+    EXPECT_EQ(std::get<bool>(p.at("Enabled")), true);
+    EXPECT_EQ(std::get<bool>(p.at(kActuationEnabled)), false);
+}
+
+TEST(ApplyIngress, NoAddressChangesNothingAndThePortDefaults)
+{
+    const auto before = mergeActuation(gatewayEgressTelemetry(),
+                                       gatewayEgressActuation());
+    auto p = before;
+    auto ingress = gatewayIngress();
+    ingress.erase("Address");
+    applyIngress(p, ingress);
+    EXPECT_EQ(p, before);
+    ingress = gatewayIngress();
+    ingress.erase("Port");
+    applyIngress(p, ingress);
+    EXPECT_EQ(std::get<uint16_t>(p.at("Port")), 9091u);
+    EXPECT_EQ(std::get<uint16_t>(p.at(kActuationPort)), 9091u);
 }
 
 TEST(EndpointsFrom, ComposesBothUris)
@@ -646,6 +771,8 @@ struct PeerBus
     std::thread thread;
     std::atomic<bool> stop{false};
     std::atomic<bool> emitChange{false};
+    /** The same signal on the ingress object. */
+    std::atomic<bool> emitIngressChange{false};
     std::atomic<bool> hold{false};
     std::mutex mutex;
     std::map<std::string, Reply> script;
@@ -820,6 +947,19 @@ struct PeerBus
                     sd_bus_send(server, sig, nullptr);
                 }
             }
+            if (emitIngressChange.exchange(false))
+            {
+                sd_bus_message* sig = nullptr;
+                if (sd_bus_message_new_signal(server, &sig, kIngressPath,
+                                              "org.freedesktop.DBus.Properties",
+                                              "PropertiesChanged") >= 0)
+                {
+                    sdbusplus::message_t signal(sig, std::false_type{});
+                    signal.append(std::string(kIngressInterface), Properties{},
+                                  std::vector<std::string>{});
+                    sd_bus_send(server, sig, nullptr);
+                }
+            }
             if (sd_bus_wait(server, 2000) < 0)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -902,11 +1042,12 @@ TEST_F(SdbusSourceOverAPeer, ReadsBothObjectsAndDeliversTheMergedView)
     EXPECT_TRUE(replies[0].second.empty()) << replies[0].second;
     EXPECT_EQ(replies[0].first, mergeActuation(telemetry(), actuation()));
     const auto requests = peer.requested();
-    ASSERT_EQ(requests.size(), 2u);
+    ASSERT_EQ(requests.size(), 3u);
     EXPECT_EQ(requests[0],
               std::string(kTelemetryPath) + " " + kTelemetryInterface);
     EXPECT_EQ(requests[1],
               std::string(kActuationPath) + " " + kActuationInterface);
+    EXPECT_EQ(requests[2], std::string(kIngressPath) + " " + kIngressInterface);
     EXPECT_EQ(changes, 0u);
 }
 
@@ -952,6 +1093,15 @@ TEST_F(SdbusSourceOverAPeer, APropertiesChangedSignalRunsTheChangeHandler)
     EXPECT_TRUE(replies.empty());
     peer.emitChange = true;
     ASSERT_TRUE(runUntil([&] { return changes == 2; }));
+}
+
+TEST_F(SdbusSourceOverAPeer, AChangeOfTheIngressObjectRunsTheChangeHandler)
+{
+    // The destination of a producer on the gateway's controller is the
+    // ingress object's, so a change of it is a change of the settings.
+    peer.emitIngressChange = true;
+    ASSERT_TRUE(runUntil([&] { return changes == 1; }));
+    EXPECT_TRUE(replies.empty());
 }
 
 TEST_F(SdbusSourceOverAPeer, ASecondReadReplacesOneInFlightAndDetachCancels)
